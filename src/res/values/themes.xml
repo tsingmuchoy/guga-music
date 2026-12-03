@@ -118,6 +118,8 @@
         <item name="gBarLo">#B3162138</item>
         <item name="gBottomShade">#66000000</item>
     </style>
+    <!-- minSdk 已提到 27（Android 8.1），windowLightNavigationBar 从 API 27 起可用，
+         因此直接写在默认资源里，不再需要 values-v27 限定符目录分两套主题。 -->
     <style name="ThemePaper" parent="AppTheme">
         <item name="android:windowBackground">#F2E9D7</item>
         <item name="android:statusBarColor">#F2E9D7</item>
