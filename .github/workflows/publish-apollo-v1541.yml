@@ -1,0 +1,49 @@
+name: Publish signed Apollo v1.54.1
+on:
+  push:
+    branches: ["release/apollo-v1.54.1"]
+permissions:
+  contents: write
+concurrency:
+  group: apollo-stable-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v1.54.1
+      APK: .release/guga-music-v1.54.1.apk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Verify APK, signed release inputs and baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager 'build-tools;34.0.0' >/dev/null
+          bt="$ANDROID_HOME/build-tools/34.0.0"
+          "$bt/zipalign" -c 4 "$APK"
+          "$bt/apksigner" verify --verbose --print-certs --min-sdk-version 26 "$APK" > /tmp/apollo-cert.txt
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: 11ac33be2fc38688110606e2a56afc975209573af23aea7c3e93489fed50f6c8' /tmp/apollo-cert.txt
+          "$bt/aapt2" dump badging "$APK" > /tmp/apollo-badging.txt
+          grep -Fq "package: name='com.guga.music' versionCode='161' versionName='1.54.1'" /tmp/apollo-badging.txt
+          (cd .release && sha256sum -c SHA256SUMS.txt)
+          git rev-parse HEAD^ > /tmp/apollo-source.txt
+          test "$(cat /tmp/apollo-source.txt)" = "$(git ls-remote origin refs/heads/main | cut -f1)"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.54.0
+          test -z "$(git ls-remote --tags origin "refs/tags/$TAG")"
+      - name: Publish stable APK and verify its release
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" "$APK" .release/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+            --target "$(cat /tmp/apollo-source.txt)" --latest --title 'Apollo v1.54.1 · 播放与歌词体验' \
+            --notes-file .release/notes.md
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,assets
