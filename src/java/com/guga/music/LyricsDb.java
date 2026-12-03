@@ -17,6 +17,16 @@ public class LyricsDb extends SQLiteOpenHelper {
 
     private static LyricsDb inst;
 
+    /** 单曲绑定信息的内存缓存。
+     *  displayName/displayArtist 每个条目要各查一次库，小部件分页一页 20 条就是 40 次同步
+     *  SQLite 查询，播放页/通知栏刷新时也在反复查同一个 bvid。这里按 bvid 缓存最近用过的
+     *  绑定，写到 lyrics.db 的 bind/unbind 会同步失效，不会读到脏数据。
+     *  容量 128：一条 Bind 只有几个短字符串，占用可忽略。 */
+    private static final android.util.LruCache<String, Bind> CACHE =
+            new android.util.LruCache<String, Bind>(128) {
+                @Override protected int sizeOf(String k, Bind v) { return 1; }
+            };
+
     private static synchronized LyricsDb of(Context ctx) {
         if (inst == null) inst = new LyricsDb(ctx.getApplicationContext());
         return inst;
@@ -33,8 +43,21 @@ public class LyricsDb extends SQLiteOpenHelper {
         if (o < 2) db.execSQL("ALTER TABLE lyric_bind ADD COLUMN cover TEXT");
     }
 
+    /** 表示"查过、确实没有绑定"。LruCache 不能存 null，用它把 miss 也缓存住——
+     *  绝大多数歌都没有手动绑定，如果只缓存命中，N+1 查询的问题依然存在。 */
+    private static final Bind MISS = new Bind();
+
+    /** 取绑定。注意：返回值可能是缓存里的共享对象，**调用方只读，不要修改字段**。 */
     public static Bind get(Context ctx, String bvid) {
         if (bvid == null || bvid.isEmpty()) return null;
+        Bind cached = CACHE.get(bvid);
+        if (cached != null) return cached == MISS ? null : cached;
+        Bind hit = query(ctx, bvid);
+        CACHE.put(bvid, hit == null ? MISS : hit);
+        return hit;
+    }
+
+    private static Bind query(Context ctx, String bvid) {
         Cursor c = of(ctx).getReadableDatabase().query("lyric_bind",
                 new String[]{"src", "ref", "name", "artist", "dur", "label", "cover"},
                 "bvid=?", new String[]{bvid}, null, null, null);
@@ -53,6 +76,7 @@ public class LyricsDb extends SQLiteOpenHelper {
     }
 
     public static void bind(Context ctx, String bvid, Bind b) {
+        if (bvid == null || b == null) return;   // bvid 是主键，空值写库与 CACHE.remove 都会出事
         ContentValues v = new ContentValues();
         v.put("bvid", bvid);
         v.put("src", b.src);
@@ -64,10 +88,12 @@ public class LyricsDb extends SQLiteOpenHelper {
         v.put("cover", b.cover);
         v.put("ts", System.currentTimeMillis());
         of(ctx).getWritableDatabase().insertWithOnConflict("lyric_bind", null, v, SQLiteDatabase.CONFLICT_REPLACE);
+        CACHE.remove(bvid);   // 写库后失效，避免 displayName/displayArtist 读到旧绑定
     }
 
     public static void unbind(Context ctx, String bvid) {
         if (bvid == null) return;
         of(ctx).getWritableDatabase().delete("lyric_bind", "bvid=?", new String[]{bvid});
+        CACHE.remove(bvid);   // 同上：解除锁定后要立刻显示回视频原标题
     }
 }
