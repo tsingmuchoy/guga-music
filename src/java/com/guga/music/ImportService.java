@@ -192,7 +192,7 @@ Intent ci = new Intent(this, ImportService.class);
 ci.setAction("cancel");
 PendingIntent cp = PendingIntent.getService(this, 78, ci,
 PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
-b.addAction(android.R.drawable.ic_menu_close_clear_cancel, "取消导入", cp);
+b.addAction(R.drawable.ic_cross, "取消导入", cp);
 }
 return b.build();
 }

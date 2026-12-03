@@ -76,6 +76,8 @@ tvDupHead = findViewById(R.id.tvDupHead);
 tvDup = findViewById(R.id.tvDup);
 svDup = findViewById(R.id.svDup);
 btnSave = findViewById(R.id.btnSave);
+IconUtil.inline(btnStart, R.drawable.ic_import, 18);
+IconUtil.inline(btnSave, R.drawable.ic_save, 18);
 pbImport = findViewById(R.id.pbImport);
 lvResult = findViewById(R.id.lvResult);
 svUnmatched = findViewById(R.id.svUnmatched);
@@ -246,7 +248,7 @@ llResult.setVisibility(View.GONE);
 llFail.setVisibility(View.GONE);
 llProgress.setVisibility(View.VISIBLE);
 btnStart.setEnabled(false);
-btnStart.setText("导入中…");
+IconUtil.inline(btnStart, "导入中…", R.drawable.ic_import, 18, false);
 pbImport.setIndeterminate(true);
 tvStage.setText(bruteDigits != null ? "不知道是哪个平台的ID，正在挨个平台试…"
 : "正在解析" + PlaylistImport.platformName(platform) + "歌单…");
@@ -269,7 +271,7 @@ runOnUiThread(() -> {
 working = false;
 llProgress.setVisibility(View.GONE);
 btnStart.setEnabled(true);
-btnStart.setText("⇩ 开始导入");
+IconUtil.inline(btnStart, "开始导入", R.drawable.ic_import, 18, false);
 showFail("😢 导入失败：" + msg);
 });
 }
@@ -285,7 +287,7 @@ working = true;
 llProgress.setVisibility(View.VISIBLE);
 llResult.setVisibility(View.GONE);
 btnStart.setEnabled(false);
-btnStart.setText("导入中…");
+IconUtil.inline(btnStart, "导入中…", R.drawable.ic_import, 18, false);
 syncProgress();
 }
 
@@ -333,7 +335,7 @@ runOnUiThread(() -> {
 working = false;
 llProgress.setVisibility(View.GONE);
 btnStart.setEnabled(true);
-btnStart.setText("⇩ 开始导入");
+IconUtil.inline(btnStart, "开始导入", R.drawable.ic_import, 18, false);
 if (msg != null) toast(msg);
 });
 }
@@ -342,7 +344,7 @@ private void showResult() {
 working = false;
 llProgress.setVisibility(View.GONE);
 btnStart.setEnabled(true);
-btnStart.setText("⇩ 重新导入");
+IconUtil.inline(btnStart, "重新导入", R.drawable.ic_import, 18, false);
 llResult.setVisibility(View.VISIBLE);
 etName.setText(parsed.title);
 int total = parsed.tracks.size() + (parsed.dups == null ? 0 : parsed.dups.size());

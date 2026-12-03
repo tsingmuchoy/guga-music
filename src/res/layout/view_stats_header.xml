@@ -122,7 +122,7 @@
             android:gravity="center"
             android:paddingTop="7dp"
             android:paddingBottom="7dp"
-            android:text="⬇ 导出备份"
+            android:text="导出备份"
             android:textColor="?attr/gTextSec"
             android:textSize="12sp" />
 
@@ -137,7 +137,7 @@
             android:gravity="center"
             android:paddingTop="7dp"
             android:paddingBottom="7dp"
-            android:text="⬆ 恢复备份"
+            android:text="恢复备份"
             android:textColor="?attr/gTextSec"
             android:textSize="12sp" />
 
@@ -151,7 +151,7 @@
             android:gravity="center"
             android:paddingTop="7dp"
             android:paddingBottom="7dp"
-            android:text="🗑 清空统计"
+            android:text="清空统计"
             android:textColor="?attr/gTextSec"
             android:textSize="12sp" />
     </LinearLayout>

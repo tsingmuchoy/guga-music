@@ -14,7 +14,10 @@
             android:id="@+id/btnBack"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="← 播放"
+            android:drawableStart="@drawable/ic_back"
+            android:drawableTint="?attr/gTextPri"
+            android:drawablePadding="4dp"
+            android:text="播放"
             android:textColor="?attr/gTextPri"
             android:textSize="20sp"
             android:textStyle="bold" />
@@ -45,12 +48,12 @@
                 android:textColor="?attr/gTextPri"
                 android:textSize="15sp" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="›"
-                android:textColor="?attr/gAccent"
-                android:textSize="22sp" />
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:src="@drawable/ic_chevron_end"
+                android:tint="?attr/gAccent"
+                android:importantForAccessibility="no" />
         </com.guga.music.GlassLinearLayout>
 
             <com.guga.music.GlassLinearLayout
@@ -152,12 +155,12 @@
                 android:textColor="?attr/gTextPri"
                 android:textSize="15sp" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="›"
-                android:textColor="?attr/gAccent"
-                android:textSize="22sp" />
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:src="@drawable/ic_chevron_end"
+                android:tint="?attr/gAccent"
+                android:importantForAccessibility="no" />
         </com.guga.music.GlassLinearLayout>
 
         <com.guga.music.GlassLinearLayout
@@ -179,12 +182,12 @@
                 android:textColor="?attr/gTextPri"
                 android:textSize="15sp" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="›"
-                android:textColor="?attr/gAccent"
-                android:textSize="22sp" />
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:src="@drawable/ic_chevron_end"
+                android:tint="?attr/gAccent"
+                android:importantForAccessibility="no" />
         </com.guga.music.GlassLinearLayout>
 
         <TextView
@@ -218,12 +221,12 @@
                 android:textColor="?attr/gTextPri"
                 android:textSize="15sp" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="›"
-                android:textColor="?attr/gAccent"
-                android:textSize="22sp" />
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:src="@drawable/ic_chevron_end"
+                android:tint="?attr/gAccent"
+                android:importantForAccessibility="no" />
         </com.guga.music.GlassLinearLayout>
 
         <com.guga.music.GlassLinearLayout
@@ -245,12 +248,12 @@
                 android:textColor="?attr/gTextPri"
                 android:textSize="15sp" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="›"
-                android:textColor="?attr/gAccent"
-                android:textSize="22sp" />
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:src="@drawable/ic_chevron_end"
+                android:tint="?attr/gAccent"
+                android:importantForAccessibility="no" />
         </com.guga.music.GlassLinearLayout>
 
         <com.guga.music.GlassLinearLayout

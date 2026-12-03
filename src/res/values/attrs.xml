@@ -21,4 +21,17 @@
     <attr name="gBarHi" format="color" />
     <attr name="gBarLo" format="color" />
     <attr name="gBottomShade" format="color" />
+    <attr name="gDialog" format="color" />
+    <attr name="gHandle" format="color" />
+    <attr name="gSmallHandle" format="color" />
+    <attr name="gTrack" format="color" />
+    <attr name="gDivider" format="color" />
+    <attr name="gRowActive" format="color" />
+    <attr name="gCardRadius" format="dimension" />
+    <attr name="gBarRadius" format="dimension" />
+    <attr name="gChipRadius" format="dimension" />
+    <attr name="gInputRadius" format="dimension" />
+    <attr name="gDialogRadius" format="dimension" />
+    <attr name="gRowRadius" format="dimension" />
+    <attr name="gOutlineWidth" format="dimension" />
 </resources>

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 基础（默认 = 哔哩粉）；所有主题共用同一套玻璃属性（gGlassHi/Lo、gHiLine、gRim），只换色板 -->
+    <!-- 默认：哔哩粉。实体材质覆盖形状、边线和表面，不依赖实时折光。 -->
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#171218</item>
         <item name="android:statusBarColor">#171218</item>
@@ -28,69 +28,22 @@
         <item name="gBarHi">#F2353331</item>
         <item name="gBarLo">#F2292725</item>
         <item name="gBottomShade">#33000000</item>
+        <item name="gDialog">#FF22222C</item>
+        <item name="gHandle">#55FFFFFF</item>
+        <item name="gSmallHandle">#22FFFFFF</item>
+        <item name="gTrack">#33FFFFFF</item>
+        <item name="gDivider">#26FFFFFF</item>
+        <item name="gRowActive">#2BFFFFFF</item>
+        <item name="gCardRadius">24dp</item>
+        <item name="gBarRadius">26dp</item>
+        <item name="gChipRadius">20dp</item>
+        <item name="gInputRadius">16dp</item>
+        <item name="gDialogRadius">24dp</item>
+        <item name="gRowRadius">12dp</item>
+        <item name="gOutlineWidth">1dp</item>
     </style>
 
     <style name="ThemePink" parent="AppTheme" />
-
-    <style name="ThemeSky" parent="AppTheme">
-        <item name="android:windowBackground">#0E1520</item>
-        <item name="android:statusBarColor">#0E1520</item>
-        <item name="android:navigationBarColor">#0E1520</item>
-        <item name="android:colorAccent">#56B6F7</item>
-        <item name="gBg">#0E1520</item>
-        <item name="gElevated">#16202E</item>
-        <item name="gSurface">#1B2839</item>
-        <item name="gAccent">#56B6F7</item>
-        <item name="gGlow1">#4D56B6F7</item>
-        <item name="gGlow2">#263ECF8E</item>
-        <item name="gHiLine">#59FFFFFF</item>
-        <item name="gOnAccent">#062A42</item>
-    </style>
-
-    <style name="ThemeMint" parent="AppTheme">
-        <item name="android:windowBackground">#0D1712</item>
-        <item name="android:statusBarColor">#0D1712</item>
-        <item name="android:navigationBarColor">#0D1712</item>
-        <item name="android:colorAccent">#4CC38A</item>
-        <item name="gBg">#0D1712</item>
-        <item name="gElevated">#14211B</item>
-        <item name="gSurface">#192920</item>
-        <item name="gAccent">#4CC38A</item>
-        <item name="gGlow1">#4D4CC38A</item>
-        <item name="gGlow2">#264CC3FF</item>
-        <item name="gHiLine">#59FFFFFF</item>
-        <item name="gOnAccent">#06301E</item>
-    </style>
-
-    <style name="ThemeGrape" parent="AppTheme">
-        <item name="android:windowBackground">#150A24</item>
-        <item name="android:statusBarColor">#150A24</item>
-        <item name="android:navigationBarColor">#150A24</item>
-        <item name="android:colorAccent">#B26BFF</item>
-        <item name="gBg">#150A24</item>
-        <item name="gElevated">#201233</item>
-        <item name="gSurface">#2A1845</item>
-        <item name="gAccent">#B26BFF</item>
-        <item name="gGlow1">#66B26BFF</item>
-        <item name="gGlow2">#40FF4FD8</item>
-        <item name="gHiLine">#59FFFFFF</item>
-        <item name="gOnAccent">#1B0530</item>
-    </style>
-
-    <style name="ThemeAurora" parent="AppTheme">
-        <item name="android:windowBackground">#060D1F</item>
-        <item name="android:statusBarColor">#060D1F</item>
-        <item name="android:navigationBarColor">#060D1F</item>
-        <item name="android:colorAccent">#3DFFA2</item>
-        <item name="gBg">#060D1F</item>
-        <item name="gElevated">#0B1730</item>
-        <item name="gSurface">#111F3E</item>
-        <item name="gAccent">#3DFFA2</item>
-        <item name="gGlow1">#663DFFA2</item>
-        <item name="gGlow2">#407A5CFF</item>
-        <item name="gHiLine">#59FFFFFF</item>
-        <item name="gOnAccent">#04331F</item>
-    </style>
 
     <style name="ThemeMatcha" parent="AppTheme">
         <item name="android:windowBackground">#10160B</item>
@@ -164,5 +117,133 @@
         <item name="gBarHi">#B3202E46</item>
         <item name="gBarLo">#B3162138</item>
         <item name="gBottomShade">#66000000</item>
+    </style>
+    <style name="ThemePaper" parent="AppTheme">
+        <item name="android:windowBackground">#F2E9D7</item>
+        <item name="android:statusBarColor">#F2E9D7</item>
+        <item name="android:navigationBarColor">#F2E9D7</item>
+        <item name="android:colorAccent">#8B382E</item>
+        <item name="android:fontFamily">serif</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:textColorPrimary">#32251E</item>
+        <item name="android:textColorSecondary">#5B4A3C</item>
+        <item name="android:textColorHint">#6D5A49</item>
+        <item name="android:colorControlHighlight">#236E4D31</item>
+        <item name="android:colorControlNormal">#6D5A49</item>
+        <item name="android:alertDialogTheme">@style/ThemePaperDialog</item>
+        <item name="gBg">#F2E9D7</item>
+        <item name="gElevated">#F7EFDF</item>
+        <item name="gSurface">#FFF9ED</item>
+        <item name="gTextPri">#32251E</item>
+        <item name="gTextSec">#5B4A3C</item>
+        <item name="gTextFaint">#6D5A49</item>
+        <item name="gAccent">#8B382E</item>
+        <item name="gOnAccent">#FFF9ED</item>
+        <item name="gGlassHi">#FFF9ED</item>
+        <item name="gGlassLo">#FFF9ED</item>
+        <item name="gRim">#B8A58D</item>
+        <item name="gHiLine">#00000000</item>
+        <item name="gBarHi">#FFF9ED</item>
+        <item name="gBarLo">#FFF9ED</item>
+        <item name="gBottomShade">#00000000</item>
+        <item name="gDialog">#FFF9ED</item>
+        <item name="gStroke">#B8A58D</item>
+        <item name="gTrack">#625442</item>
+        <item name="gDivider">#D6C6B0</item>
+        <item name="gRowActive">#EEDBC1</item>
+        <item name="gHandle">#9C8267</item>
+        <item name="gSmallHandle">#B8A58D</item>
+        <item name="gGlow1">#00000000</item>
+        <item name="gGlow2">#00000000</item>
+        <item name="gCardRadius">4dp</item>
+        <item name="gBarRadius">4dp</item>
+        <item name="gChipRadius">4dp</item>
+        <item name="gInputRadius">2dp</item>
+        <item name="gDialogRadius">5dp</item>
+        <item name="gRowRadius">2dp</item>
+        <item name="gOutlineWidth">1dp</item>
+    </style>
+    <style name="ThemeDeck" parent="AppTheme">
+        <item name="android:windowBackground">#1B140F</item>
+        <item name="android:statusBarColor">#1B140F</item>
+        <item name="android:navigationBarColor">#1B140F</item>
+        <item name="android:colorAccent">#F5BE75</item>
+        <item name="android:fontFamily">sans-serif-condensed</item>
+        <item name="gBg">#1B140F</item>
+        <item name="gElevated">#261C15</item>
+        <item name="gSurface">#37291E</item>
+        <item name="gTextPri">#FFF1DA</item>
+        <item name="gTextSec">#DCC3A2</item>
+        <item name="gTextFaint">#C0A17D</item>
+        <item name="gAccent">#F5BE75</item>
+        <item name="gOnAccent">#271408</item>
+        <item name="gGlassHi">#453326</item>
+        <item name="gGlassLo">#2C2119</item>
+        <item name="gRim">#8D6747</item>
+        <item name="gHiLine">#B47749</item>
+        <item name="gBarHi">#493628</item>
+        <item name="gBarLo">#30241B</item>
+        <item name="gBottomShade">#150D08</item>
+        <item name="gDialog">#30241C</item>
+        <item name="gStroke">#8D6747</item>
+        <item name="gTrack">#66513F</item>
+        <item name="gDivider">#695039</item>
+        <item name="gRowActive">#55402E</item>
+        <item name="gHandle">#906D4A</item>
+        <item name="gSmallHandle">#695039</item>
+        <item name="gGlow1">#00000000</item>
+        <item name="gGlow2">#00000000</item>
+        <item name="gCardRadius">10dp</item>
+        <item name="gBarRadius">12dp</item>
+        <item name="gChipRadius">7dp</item>
+        <item name="gInputRadius">6dp</item>
+        <item name="gDialogRadius">10dp</item>
+        <item name="gRowRadius">4dp</item>
+        <item name="gOutlineWidth">2dp</item>
+    </style>
+    <style name="ThemeInk" parent="AppTheme">
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:colorAccent">#E1E1E1</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="gBg">#000000</item>
+        <item name="gElevated">#0D0D0D</item>
+        <item name="gSurface">#151515</item>
+        <item name="gTextPri">#F0F0F0</item>
+        <item name="gTextSec">#BEBEBE</item>
+        <item name="gTextFaint">#999999</item>
+        <item name="gAccent">#E1E1E1</item>
+        <item name="gOnAccent">#111111</item>
+        <item name="gGlassHi">#151515</item>
+        <item name="gGlassLo">#151515</item>
+        <item name="gRim">#00000000</item>
+        <item name="gHiLine">#00000000</item>
+        <item name="gBarHi">#101010</item>
+        <item name="gBarLo">#101010</item>
+        <item name="gBottomShade">#00000000</item>
+        <item name="gDialog">#161616</item>
+        <item name="gStroke">#343434</item>
+        <item name="gTrack">#4D4D4D</item>
+        <item name="gDivider">#242424</item>
+        <item name="gRowActive">#282828</item>
+        <item name="gHandle">#666666</item>
+        <item name="gSmallHandle">#343434</item>
+        <item name="gGlow1">#00000000</item>
+        <item name="gGlow2">#00000000</item>
+        <item name="gCardRadius">0dp</item>
+        <item name="gBarRadius">0dp</item>
+        <item name="gChipRadius">0dp</item>
+        <item name="gInputRadius">0dp</item>
+        <item name="gDialogRadius">0dp</item>
+        <item name="gRowRadius">0dp</item>
+        <item name="gOutlineWidth">0dp</item>
+    </style>
+    <!-- 亮色主题的系统对话框（由平台提供日期选择等控件）。 -->
+    <style name="ThemePaperDialog" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#8B382E</item>
+        <item name="android:colorControlHighlight">#236E4D31</item>
+        <item name="android:colorControlNormal">#6D5A49</item>
     </style>
 </resources>

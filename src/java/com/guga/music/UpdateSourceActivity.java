@@ -81,7 +81,8 @@ public class UpdateSourceActivity extends Activity {
 
             if (key.equals(cur)) {
                 TextView check = new TextView(this);
-                check.setText("✓ 使用中");
+                check.setText("使用中");
+                IconUtil.leading(check, R.drawable.ic_check, R.attr.gAccent, 4);
                 check.setTextSize(13);
                 check.setTextColor(ThemeUtil.color(this, R.attr.gAccent));
                 row.addView(check);

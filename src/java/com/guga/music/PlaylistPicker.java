@@ -43,7 +43,7 @@ public class PlaylistPicker {
                 addToast(act, db.addTrack(pl.id, track), pl.name);
             }));
         }
-        box.addView(row(act, "＋ 新建歌单…", "", 0, v -> {
+        box.addView(row(act, "新建歌单…", "", R.drawable.ic_plus, v -> {
             dlg.dismiss();
             createDialog(act, name -> {
                 long id = db.createPlaylist(name);

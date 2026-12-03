@@ -14,7 +14,10 @@
             android:id="@+id/btnBack"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="← 歌词源顺序"
+            android:drawableStart="@drawable/ic_back"
+            android:drawableTint="?attr/gTextPri"
+            android:drawablePadding="4dp"
+            android:text="歌词源顺序"
             android:textColor="?attr/gTextPri"
             android:textSize="20sp"
             android:textStyle="bold" />
@@ -41,7 +44,10 @@
             android:layout_marginTop="10dp"
             android:background="@drawable/bg_card"
             android:padding="16dp"
-            android:text="↩ 恢复默认顺序（QQ音乐 → 网易云音乐 → 酷狗音乐 → AMLL TTML → LRCLIB）"
+            android:drawableStart="@drawable/ic_reset"
+            android:drawableTint="?attr/gTextPri"
+            android:drawablePadding="4dp"
+            android:text="恢复默认顺序（QQ音乐 → 网易云音乐 → 酷狗音乐 → AMLL TTML → LRCLIB）"
             android:textColor="?attr/gTextPri"
             android:textSize="15sp" />
     </LinearLayout>

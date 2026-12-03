@@ -171,7 +171,7 @@ public class PlaybackSettingsActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText("音频缓存上限");
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(ThemeUtil.color(this, R.attr.gTextPri));
         title.setTextSize(16.5f);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         root.addView(title);
@@ -187,7 +187,7 @@ public class PlaybackSettingsActivity extends Activity {
 
         final TextView used = new TextView(this);
         used.setText(cacheUsedLine());
-        used.setTextColor(0xFFC9C9D4);
+        used.setTextColor(ThemeUtil.color(this, R.attr.gTextSec));
         used.setTextSize(12);
         used.setGravity(Gravity.CENTER);
         root.addView(used);
@@ -197,7 +197,7 @@ public class PlaybackSettingsActivity extends Activity {
         sb.setProgress((cur - CAP_MIN_MB) / CAP_STEP_MB);
         sb.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
         sb.setThumbTintList(android.content.res.ColorStateList.valueOf(accent));
-        sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x33FFFFFF));
+        sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(ThemeUtil.color(this, R.attr.gTrack)));
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
         slp.topMargin = (int) (10 * dp);
         root.addView(sb, slp);
@@ -206,13 +206,13 @@ public class PlaybackSettingsActivity extends Activity {
         ends.setOrientation(LinearLayout.HORIZONTAL);
         TextView lo = new TextView(this);
         lo.setText(CAP_MIN_MB + " MB");
-        lo.setTextColor(0xFF8E8E99);
+        lo.setTextColor(ThemeUtil.color(this, R.attr.gTextFaint));
         lo.setTextSize(11);
         lo.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         ends.addView(lo);
         TextView hi = new TextView(this);
         hi.setText(CAP_MAX_MB + " MB");
-        hi.setTextColor(0xFF8E8E99);
+        hi.setTextColor(ThemeUtil.color(this, R.attr.gTextFaint));
         hi.setTextSize(11);
         hi.setGravity(Gravity.END);
         ends.addView(hi);
@@ -240,7 +240,7 @@ public class PlaybackSettingsActivity extends Activity {
         final android.app.AlertDialog[] holder = new android.app.AlertDialog[1];
         TextView reset = new TextView(this);
         reset.setText("恢复默认 " + CAP_DEFAULT_MB);
-        reset.setTextColor(0xFFC9C9D4);
+        reset.setTextColor(ThemeUtil.color(this, R.attr.gTextSec));
         reset.setTextSize(15);
         reset.setPadding((int) (6 * dp), (int) (6 * dp), (int) (6 * dp), (int) (6 * dp));
         reset.setOnClickListener(v -> {
@@ -377,7 +377,8 @@ public class PlaybackSettingsActivity extends Activity {
 
             if (t == cur) {
                 TextView check = new TextView(this);
-                check.setText("✓ 使用中");
+                check.setText("使用中");
+                IconUtil.leading(check, R.drawable.ic_check, R.attr.gAccent, 4);
                 check.setTextSize(13);
                 check.setTextColor(ThemeUtil.color(this, R.attr.gAccent));
                 row.addView(check);

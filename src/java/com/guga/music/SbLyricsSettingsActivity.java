@@ -4,9 +4,6 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
-import android.text.SpannableString;
-import android.text.Spanned;
-import android.text.style.ForegroundColorSpan;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -121,13 +118,11 @@ public class SbLyricsSettingsActivity extends Activity {
         tv.setTextColor(tvv.data);
         boolean selected = idx < 0 ? getB("sb_follow", true)
                 : !getB("sb_follow", true) && getI("sb_color", 0xFF00E676) == color;
-        String label = (selected ? "✓ " : "　") + (idx < 0 ? name : "● " + name);
-        SpannableString ss = new SpannableString(label);
-        if (idx >= 0) {
-            int dot = label.indexOf('●');
-            if (dot >= 0) ss.setSpan(new ForegroundColorSpan(color), dot, dot + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        }
-        tv.setText(ss);
+        tv.setText(name);
+        tv.setSelected(selected);
+        IconUtil.ends(tv, idx < 0 ? R.drawable.ic_palette : R.drawable.ic_dot,
+                selected ? R.drawable.ic_check : 0, R.attr.gAccent, 6);
+        if (idx >= 0) tv.getCompoundDrawablesRelative()[0].setTint(color);
         tv.setOnClickListener(v -> {
             if (idx < 0) {
                 putB("sb_follow", true);
