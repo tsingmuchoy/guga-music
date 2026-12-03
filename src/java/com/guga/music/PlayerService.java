@@ -153,8 +153,8 @@ public class PlayerService extends Service {
 
     public static void ensureStarted(Context ctx) {
         Intent it = new Intent(ctx, PlayerService.class);
-        if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(it);
-        else ctx.startService(it);
+        // minSdk 27：startForegroundService 从 API 26 起可用，不再需要 startService 兜底
+        ctx.startForegroundService(it);
     }
 
     @Override
@@ -330,7 +330,17 @@ public class PlayerService extends Service {
     public void addListener(Listener l) { listeners.add(l); }
     public void removeListener(Listener l) { listeners.remove(l); }
 
-    public List<Track> getQueue() { return queue; }
+    /**
+     * 队列快照。必须返回拷贝：调用方之一是 vivo 小部件的 Binder 线程
+     * （{@code VivoMusicBrowserService.onLoadChildren} 遍历它分页），而播放器会在主线程
+     * {@link #playQueue} 里 clear+addAll 重建队列。直接返回内部 ArrayList 会让遍历方
+     * 撞上 ConcurrentModificationException 或下标越界。
+     */
+    public List<Track> getQueue() {
+        synchronized (queue) {
+            return new ArrayList<>(queue);
+        }
+    }
 
     /** 媒体会话 token：供 vivo 原子随身听协作通道（VivoMusicBrowserService）取用。
      *  框架 MediaBrowser 是在 Binder 回调 onConnect(root, session, extras) 里拿到它的，
@@ -505,15 +515,22 @@ public class PlayerService extends Service {
     }
 
     public void playQueue(List<Track> tracks, int start) {
-        Track target = tracks != null && start >= 0 && start < tracks.size() ? tracks.get(start) : null;
+        // 防御 null：下面会先 clear 再 addAll，若 tracks 为 null 则队列被清空后立刻 NPE，
+        // 播放状态和存档一起坏掉（target 的计算已在防 null，这里漏了）。
+        if (tracks == null) return;
+        Track target = start >= 0 && start < tracks.size() ? tracks.get(start) : null;
         Track cur = current();
         if (target != null && cur != null && target.bvid != null && target.bvid.equals(cur.bvid)
                 && preparing && sameQueue(tracks)) {
             Diag.log(this, "（重复点播已合并：这首正在加载中）");
             return;
         }
-        queue.clear();
-        queue.addAll(tracks);
+        // 与 getQueue() 共用 queue 作为锁：小部件 Binder 线程正在拷贝队列做分页时，
+        // 不能让它看到 clear() 之后、addAll() 之前的半空状态
+        synchronized (queue) {
+            queue.clear();
+            queue.addAll(tracks);
+        }
         queueDirty = true;
         index = Math.max(0, Math.min(start, queue.size() - 1));
         startTrack();
@@ -524,7 +541,10 @@ public class PlayerService extends Service {
     private boolean sameQueue(List<Track> tracks) {
         if (tracks.size() != queue.size()) return false;
         for (int i = 0; i < tracks.size(); i++) {
-            String a = tracks.get(i).bvid, b = queue.get(i).bvid;
+            // 队列元素可能为 null（分页侧 pageItems 已按 null 跳过），这里同样要防，
+            // 否则比较"是否同一队列"时会先崩在 .bvid 上
+            Track ta = tracks.get(i), tb = queue.get(i);
+            String a = ta == null ? null : ta.bvid, b = tb == null ? null : tb.bvid;
             if (a == null ? b != null : !a.equals(b)) return false;
         }
         return true;
@@ -1138,7 +1158,8 @@ public class PlayerService extends Service {
                 if (!t.bvid.isEmpty()) restored.add(t);
             }
             if (!restored.isEmpty()) {
-                queue.addAll(restored);
+                // 与 getQueue() 共用 queue 锁，避免 Binder 线程拷贝到"只加了一半"的队列
+                synchronized (queue) { queue.addAll(restored); }
                 index = Math.max(0, Math.min(ps.getInt("index", 0), queue.size() - 1));
                 prepared = false;
             }
@@ -1219,7 +1240,8 @@ public class PlayerService extends Service {
     };
 
     private void ensureFocusRequest() {
-        if (focusReq != null || Build.VERSION.SDK_INT < 26) return;
+        // minSdk 27：AudioFocusRequest 是 API 26 引入的，不再需要低版本兜底
+        if (focusReq != null) return;
         focusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -1235,13 +1257,8 @@ public class PlayerService extends Service {
         if (audioMgr == null || focusHeld) return;
         try {
             int r;
-            if (Build.VERSION.SDK_INT >= 26) {
-                ensureFocusRequest();
-                r = audioMgr.requestAudioFocus(focusReq);
-            } else {
-                r = audioMgr.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC,
-                        AudioManager.AUDIOFOCUS_GAIN);
-            }
+            ensureFocusRequest();
+            r = audioMgr.requestAudioFocus(focusReq);
             if (r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                 focusHeld = true;
                 if (islandYield) {
@@ -1291,7 +1308,7 @@ public class PlayerService extends Service {
                     | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
             Intent open = new Intent(this, PlayerActivity.class);
             open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+            int fl = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
             session.setSessionActivity(PendingIntent.getActivity(this, 9, open, fl));
             session.setCallback(new MediaSession.Callback() {
                 @Override public void onPlay() { if (!playing) toggle(); }
@@ -1799,9 +1816,8 @@ public class PlayerService extends Service {
 
     private android.view.WindowManager.LayoutParams islandLp() {
         float d = getResources().getDisplayMetrics().density;
-        int type = Build.VERSION.SDK_INT >= 26
-                ? android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                : android.view.WindowManager.LayoutParams.TYPE_PHONE;
+        // minSdk 27：TYPE_PHONE 从 API 26 起就不允许普通应用用了，恒走 OVERLAY
+        int type = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
         android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(
                 (int) (134 * d),
                 android.view.WindowManager.LayoutParams.WRAP_CONTENT,
@@ -1965,9 +1981,8 @@ public class PlayerService extends Service {
     }
 
     private android.view.WindowManager.LayoutParams sbLp() {
-        int type = Build.VERSION.SDK_INT >= 26
-                ? android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                : android.view.WindowManager.LayoutParams.TYPE_PHONE;
+        // minSdk 27：TYPE_PHONE 从 API 26 起就不允许普通应用用了，恒走 OVERLAY
+        int type = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
         android.content.SharedPreferences sp3 = getSharedPreferences("player", MODE_PRIVATE);
         int sbW = (int) (getResources().getDisplayMetrics().widthPixels
                 * sp3.getInt("sb_width", 100) / 100.0);
@@ -1991,26 +2006,23 @@ public class PlayerService extends Service {
 
     // ---------------- 通知 ----------------
     private void createChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            nm.createNotificationChannel(new NotificationChannel(CH, "播放控制", NotificationManager.IMPORTANCE_LOW));
-        }
+        // minSdk 27：通知渠道是 API 26 起的必备项，无条件创建
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        nm.createNotificationChannel(new NotificationChannel(CH, "播放控制", NotificationManager.IMPORTANCE_LOW));
     }
 
     private PendingIntent act(String action, int code) {
         Intent it = new Intent(this, PlayerService.class).setAction(action);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getService(this, code, it, flags);
     }
 
     private Notification buildNotification(String title, String text) {
         Intent open = new Intent(this, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         PendingIntent content = PendingIntent.getActivity(this, 0, open, flags);
-        Notification.Builder b = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(this, CH)
-                : new Notification.Builder(this);
+        Notification.Builder b = new Notification.Builder(this, CH);   // minSdk 27：带渠道的构造从 API 26 起
         b.setContentTitle(title)
                 .setContentText(text)
                 .setSmallIcon(R.drawable.ic_stat_apollo)
@@ -2112,11 +2124,8 @@ public class PlayerService extends Service {
         // 归还音频焦点：进程还活着时系统不会自动回收，别的音乐 App 会一直拿不到焦点
         try {
             if (focusHeld && audioMgr != null) {
-                if (Build.VERSION.SDK_INT >= 26) {
-                    if (focusReq != null) audioMgr.abandonAudioFocusRequest(focusReq);
-                } else {
-                    audioMgr.abandonAudioFocus(focusListener);
-                }
+                // minSdk 27：AudioFocusRequest 恒可用
+                if (focusReq != null) audioMgr.abandonAudioFocusRequest(focusReq);
                 focusHeld = false;
             }
         } catch (Exception ignored) {}

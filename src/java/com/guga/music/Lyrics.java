@@ -224,7 +224,10 @@ new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> cb.onResult
 // 组内按歌名分、时长差排；无歌手命中时仅接受「歌名完全一致且时长差≤3秒」。
 // 结果只存内存（进程级 Map），图片走 ImgLoader 原有内存缓存；不写任何磁盘文件。
 public interface CoverCb { void onCover(String url); }
-private static final java.util.Map<String, String> COVER_MEM = new java.util.HashMap<>();
+// 并发容器：get 在调用线程（播放页/通知栏）、put 在 POOL 后台线程、remove 在手动锁定流程，
+// 三者不同线程。HashMap 并发扩容会丢数据、极端情况下读线程死循环，故用 ConcurrentHashMap
+// （value 用 "" 表示"查过但没有"，不用 null，符合其不允许 null 的约束；与下方 AUTO_SONG 同口径）
+private static final java.util.Map<String, String> COVER_MEM = new java.util.concurrent.ConcurrentHashMap<>();
 /** 自动匹配到的歌曲信息（按 bvid 记 [歌名, 歌手]，仅内存）：播放页/通知栏显示用；手动锁定优先，字幕兜底/未命中时清除 */
 private static final java.util.Map<String, String[]> AUTO_SONG = new java.util.concurrent.ConcurrentHashMap<>();
 /** 歌曲信息变化订阅者（目前只有 PlayerService）：歌词匹配到/手动锁定后，通知栏与媒体会话要即时跟着换 */

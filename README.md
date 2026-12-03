@@ -37,13 +37,18 @@
 本项目没有用 Gradle（开发机上 Gradle 守护进程无法启动），使用 Android 构建工具手动管线打包，
 且**不依赖任何第三方库**——纯 Android 框架（Java）实现。
 
-准备：JDK 17 + Android SDK（platform 34 / build-tools 34.0.0），然后：
+准备：JDK 17 + Android SDK（**platform 37 / build-tools 37.0.0**，对应 compileSdk 37、targetSdk 37），然后：
 
 ```bash
 export JAVA_HOME=/path/to/jdk17
 export ANDROID_SDK=/path/to/android-sdk
 ./build.sh 12 1.9.0   # 参数：versionCode versionName
 ```
+
+> 版本口径：`minSdk 27`（Android 8.1）/ `targetSdk 37`（Android 17）/ `compileSdk 37`。
+> 这三个值以 `src/AndroidManifest.xml` 的 `<uses-sdk>` 与 `build.sh` 顶部常量为准，两处必须同步。
+> minSdk 取 27 是因为主题用了 `windowLightNavigationBar`（API 27 引入），提到 27 后该属性在
+> 所有目标设备上生效，不必再用 `values-v27` 维护两套主题。
 
 ## 🧩 技术要点
 
@@ -126,7 +131,8 @@ export ANDROID_SDK=/path/to/android-sdk
 ### v1.51.0（2026-11-02，贡献：MC风月无边）
 
 - 📱 **vivo 原子随身听（Origin Player）适配**：新增导出媒体浏览器服务 `.VivoMusicBrowserService`，走小部件的「协作通道」而非通用兜底。支持传输控制（播停 / 上下曲 / 进度）、正在播放 / B站收藏 / 本地歌单三个列表的浏览与点播、循环模式切换；未做投屏与小部件收藏动作。协议来自对 `com.vivo.musicwidgetmix` 6.2.7.1 的静态逆向，完整契约见 [docs/vivo-protocol.md](docs/vivo-protocol.md)。军师已在他的 vivo 机型（V2339FA）上实测绑定成功；本机 vivo 实测仍待验证
-- 🔑 **准入白名单（真机使用前必做一次）**：小部件只把「常驻音乐 App 白名单」里的应用当音源，本应用默认不在其中。运行 `bash tools/vivo-whitelist.sh` 把本应用**追加**到名单末尾（非 root，adb shell 权限即可；`--status` 查看、`--restore` 还原）。⚠️ 必须追加：`music_app_white_list` 一旦被写入就会屏蔽小部件内置的 61 个音乐 App 名单，只写自己会让 QQ音乐 / 网易云 / 波点音乐等全部失效——脚本已内置那份名单用于完整重建
+- 🔑 **应用列表（真机使用前必做一次）**：运行 `python tools/vivo-whitelist.py` 把本应用**追加**到小部件应用列表末尾（非 root，adb shell 权限即可；`--status` 查看、`--restore` 还原）。⚠️ 必须追加不要覆盖，否则 QQ音乐 / 网易云 / 波点音乐等会失效。
+  - 现状（2026-12-04）：脚本已用 Python 重写，行为对齐蓝河工具箱 7.4「原子随身听Max」——写 `Settings.System["musicwidget_list_pkg_type_key"]`（包名 JSON 数组）；早期版本写的是 `Settings.Secure["music_app_white_list"]`（带 isCooperate 的 JSON 对象数组）。真机实测：必须**先重启小部件再写入**（写入后重启会被小部件退出时复位名单），已验证追加/幂等/还原三条路径。详见 [docs/adb-shizuku-guide.md](docs/adb-shizuku-guide.md)
 - 🏝️ **自绘悬浮岛与状态栏歌词未动**：本次只加 vivo 协作通道，App 自带的悬浮岛（仿原子岛样式）与状态栏歌词一行未改
 
 ### v1.49.6（2026-10-27）

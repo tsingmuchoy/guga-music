@@ -23,9 +23,11 @@ public class Haptics {
         try {
             Vibrator v = (Vibrator) c.getSystemService(Context.VIBRATOR_SERVICE);
             if (v == null || !v.hasVibrator()) return;
+            // createPredefined 是 API 29 的；minSdk 已提到 27，26 以下的分支不再需要，
+            // 剩下的兜底分支直接落 createOneShot（VibrationEffect 从 API 26 起）
             if (Build.VERSION.SDK_INT >= 29) {
                 v.vibrate(VibrationEffect.createPredefined(predefined));
-            } else if (Build.VERSION.SDK_INT >= 26) {
+            } else {
                 v.vibrate(VibrationEffect.createOneShot(ms, amp));
             }
         } catch (Exception ignored) {}
