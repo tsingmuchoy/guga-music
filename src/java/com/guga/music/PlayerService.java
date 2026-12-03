@@ -330,7 +330,17 @@ public class PlayerService extends Service {
     public void addListener(Listener l) { listeners.add(l); }
     public void removeListener(Listener l) { listeners.remove(l); }
 
-    public List<Track> getQueue() { return queue; }
+    /**
+     * 队列快照。必须返回拷贝：调用方之一是 vivo 小部件的 Binder 线程
+     * （{@code VivoMusicBrowserService.onLoadChildren} 遍历它分页），而播放器会在主线程
+     * {@link #playQueue} 里 clear+addAll 重建队列。直接返回内部 ArrayList 会让遍历方
+     * 撞上 ConcurrentModificationException 或下标越界。
+     */
+    public List<Track> getQueue() {
+        synchronized (queue) {
+            return new ArrayList<>(queue);
+        }
+    }
 
     /** 媒体会话 token：供 vivo 原子随身听协作通道（VivoMusicBrowserService）取用。
      *  框架 MediaBrowser 是在 Binder 回调 onConnect(root, session, extras) 里拿到它的，
@@ -505,15 +515,22 @@ public class PlayerService extends Service {
     }
 
     public void playQueue(List<Track> tracks, int start) {
-        Track target = tracks != null && start >= 0 && start < tracks.size() ? tracks.get(start) : null;
+        // 防御 null：下面会先 clear 再 addAll，若 tracks 为 null 则队列被清空后立刻 NPE，
+        // 播放状态和存档一起坏掉（target 的计算已在防 null，这里漏了）。
+        if (tracks == null) return;
+        Track target = start >= 0 && start < tracks.size() ? tracks.get(start) : null;
         Track cur = current();
         if (target != null && cur != null && target.bvid != null && target.bvid.equals(cur.bvid)
                 && preparing && sameQueue(tracks)) {
             Diag.log(this, "（重复点播已合并：这首正在加载中）");
             return;
         }
-        queue.clear();
-        queue.addAll(tracks);
+        // 与 getQueue() 共用 queue 作为锁：小部件 Binder 线程正在拷贝队列做分页时，
+        // 不能让它看到 clear() 之后、addAll() 之前的半空状态
+        synchronized (queue) {
+            queue.clear();
+            queue.addAll(tracks);
+        }
         queueDirty = true;
         index = Math.max(0, Math.min(start, queue.size() - 1));
         startTrack();
@@ -524,7 +541,10 @@ public class PlayerService extends Service {
     private boolean sameQueue(List<Track> tracks) {
         if (tracks.size() != queue.size()) return false;
         for (int i = 0; i < tracks.size(); i++) {
-            String a = tracks.get(i).bvid, b = queue.get(i).bvid;
+            // 队列元素可能为 null（分页侧 pageItems 已按 null 跳过），这里同样要防，
+            // 否则比较"是否同一队列"时会先崩在 .bvid 上
+            Track ta = tracks.get(i), tb = queue.get(i);
+            String a = ta == null ? null : ta.bvid, b = tb == null ? null : tb.bvid;
             if (a == null ? b != null : !a.equals(b)) return false;
         }
         return true;
@@ -1138,7 +1158,8 @@ public class PlayerService extends Service {
                 if (!t.bvid.isEmpty()) restored.add(t);
             }
             if (!restored.isEmpty()) {
-                queue.addAll(restored);
+                // 与 getQueue() 共用 queue 锁，避免 Binder 线程拷贝到"只加了一半"的队列
+                synchronized (queue) { queue.addAll(restored); }
                 index = Math.max(0, Math.min(ps.getInt("index", 0), queue.size() - 1));
                 prepared = false;
             }
