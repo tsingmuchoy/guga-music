@@ -2,6 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.guga.music">
 
+    <!-- 版本口径的唯一真源：build.sh 里 aapt2 的 min-sdk-version / target-sdk-version
+         必须与此保持一致（改一处就要同步另一处）。显式写出来还有一个好处：Android Lint
+         能按真实 minSdk 做 NewApi 检查，否则它会当成 minSdk=1 报一堆假错。
+         minSdk 27 = Android 8.1（windowLightNavigationBar 等主题属性从这一版开始可用）；
+         targetSdk 37 = Android 17。 -->
+    <uses-sdk
+        android:minSdkVersion="27"
+        android:targetSdkVersion="37" />
+
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
