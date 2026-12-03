@@ -4,3 +4,6 @@ build-manual/
 .DS_Store
 keystore/
 tools/.vivo-whitelist.bak
+tools/.vivo-musicwidget-list.bak
+__pycache__/
+*.pyc
