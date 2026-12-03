@@ -64,8 +64,19 @@ public class ImgLoader {
         });
     }
 
+    private static final class Binding {
+        final String key;
+        volatile boolean cancelled;
+        boolean pending;
+        Binding(String key) { this.key = key; }
+    }
+
     private static void loadInternal(ImageView iv, String url, boolean disc) {
+        Object tag = iv.getTag();
+        Binding old = tag instanceof Binding ? (Binding) tag : null;
         if (url == null || url.isEmpty()) {
+            if (old != null) old.cancelled = true;
+            iv.setTag(null);
             iv.setImageBitmap(null);
             return;
         }
@@ -78,32 +89,43 @@ public class ImgLoader {
         final String furl = url;
         final int accent = disc ? ThemeUtil.color(iv.getContext(), R.attr.gAccent) : 0;
         String key = disc ? furl + "#disc" + accent : furl;
-        Object oldTag = iv.getTag();
-        iv.setTag(key);
+        if (old != null && key.equals(old.key) && (old.pending || iv.getDrawable() != null)) return;
+        if (old != null) old.cancelled = true;
+        Binding binding = new Binding(key);
+        iv.setTag(binding);
         LruCache<String, Bitmap> store = disc ? DISC_CACHE : CACHE;
         Bitmap hit = store.get(key);
         if (hit != null) {
             iv.setImageBitmap(hit);
             return;
         }
-        // 换图不先清空：旧图垫着、新图到位再换，切歌/滚动都不空闪；
-        // 加载失败走下面回调清掉旧图，不会把上一张错当成本张留着
+        // 仍保留上一张图垫底；滑过去的行若尚未开始取图，直接跳过。
+        binding.pending = true;
+        java.lang.ref.WeakReference<ImageView> target = new java.lang.ref.WeakReference<>(iv);
         POOL.execute(() -> {
+            if (binding.cancelled || target.get() == null) return;
             Bitmap out = null;
             try {
-                Bitmap src = CACHE.get(furl);
-                if (src == null) {
-                    src = fetchScaled(furl);
-                    if (src != null) CACHE.put(furl, src);
+                out = store.get(key);
+                if (out == null) {
+                    Bitmap src = CACHE.get(furl);
+                    if (src == null) {
+                        src = fetchScaled(furl);
+                        if (src != null) CACHE.put(furl, src);
+                    }
+                    if (src != null && !binding.cancelled) {
+                        out = disc ? makeDisc(src, accent) : src;
+                        store.put(key, out);
+                    }
                 }
-                if (src != null) {
-                    out = disc ? makeDisc(src, accent) : src;
-                    store.put(key, out);
-                }
-            } catch (Exception ignored) { out = null; }
-            final Bitmap fout = out;
+            } catch (Exception ignored) {}
+            final Bitmap bitmap = out;
             MAIN.post(() -> {
-                if (key.equals(iv.getTag())) iv.setImageBitmap(fout);
+                ImageView v = target.get();
+                if (v != null && v.getTag() == binding && !binding.cancelled) {
+                    binding.pending = false;
+                    v.setImageBitmap(bitmap);
+                }
             });
         });
     }

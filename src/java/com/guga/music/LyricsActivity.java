@@ -18,35 +18,41 @@ import java.util.List;
 /** 全屏歌词页：自动滚动跟随播放，点任意一行跳到那句 */
 public class LyricsActivity extends Activity {
 
-    private TextView tvSong, tvSource, tvEmpty, btnFix, btnManual, btnOffset;
+    private TextView tvSong, tvSource, tvEmpty, btnFix, btnManual, btnOffset, btnFollow;
     private Track curTrack;
     private int lyricSeq = 0; // 取词请求序号：避免退出页面后迟到回调操作已销毁 View、或换一版与在途结果交错覆盖
     private int curOffsetMs = 0;
     private ListView lv;
     private List<Lyrics.Line> lines = new ArrayList<>();
     private int curIdx = -2;
-    private long lastUserScrollAt = 0;
+    private boolean follow = true;
+    private boolean wordTickerRunning;
+    private Track manualTrack;
+    private android.app.AlertDialog offsetDialog;
     private boolean lyrUserDriven;
     private int lyrIdx = -1;
     private long lyrAt;
     private final Handler handler = new Handler();
 
-    // 逐字扫光专用快刷：40ms 只更新当前行 SyllableView 的进度（不重绑列表）
+    // 定位到当前可见行即可；无扫光、暂停或滚出当前行时不跑高频刷新。
+    private SyllableView activeWords() {
+        int child = curIdx - lv.getFirstVisiblePosition();
+        if (curIdx < 0 || child < 0 || child >= lv.getChildCount()) return null;
+        Object tag = lv.getChildAt(child).getTag();
+        if (!(tag instanceof Holder)) return null;
+        Holder h = (Holder) tag;
+        return h.row == curIdx && h.sv != null && h.sv.isShown() ? h.sv : null;
+    }
+
     private final Runnable wordTicker = new Runnable() {
         @Override public void run() {
             PlayerService s = PlayerService.get();
-            if (s != null && lv != null) {
-                long pos = s.getPosition() - curOffsetMs;
-                for (int i = 0; i < lv.getChildCount(); i++) {
-                    Object tag = lv.getChildAt(i).getTag();
-                    // 注意：行 tag 自 v1.52.10 起是 Holder（低6 ViewHolder 改造），逐字视图在 h.sv；
-                    // 此前直接判 instanceof SyllableView 永远为假，40ms 快刷形同虚设，扫光只在换行重绑时动一次
-                    if (tag instanceof Holder) {
-                        SyllableView sv = ((Holder) tag).sv;
-                        if (sv != null && sv.getVisibility() == View.VISIBLE) sv.setPosition(pos);
-                    }
-                }
+            SyllableView words = activeWords();
+            if (s == null || s.current() != curTrack || !s.isPlaying() || words == null) {
+                wordTickerRunning = false;
+                return;
             }
+            words.setPosition(s.getPosition() - curOffsetMs);
             handler.postDelayed(this, 40);
         }
     };
@@ -54,23 +60,75 @@ public class LyricsActivity extends Activity {
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             PlayerService s = PlayerService.get();
+            bindTrack(s == null ? null : s.current());
             if (s != null && !lines.isEmpty()) {
-                int idx = Lyrics.indexAt(lines, s.getPosition() - curOffsetMs);
-                if (idx != curIdx) {
-                    curIdx = idx;
-                    adapter.notifyDataSetChanged();
-                    if (System.currentTimeMillis() - lastUserScrollAt > 2500 && idx >= 0) {
-                        // 丝滑跟随：近处 800ms glide 到 1/3 高，远处（刚手动翻很远）直跳、不拖一长串残影
-                        int first = lv.getFirstVisiblePosition();
-                        int top = Math.max(0, lv.getHeight() / 3);
-                        if (Math.abs(idx - first) <= 8) lv.smoothScrollToPositionFromTop(idx, top, 800);
-                        else lv.setSelectionFromTop(idx, top);
+                long pos = s.getPosition() - curOffsetMs;
+                updateCurrentLine(pos, false);
+                SyllableView words = activeWords();
+                if (words != null) {
+                    words.setPosition(pos);
+                    if (s.isPlaying() && !wordTickerRunning) {
+                        wordTickerRunning = true;
+                        handler.postDelayed(wordTicker, 40);
                     }
                 }
             }
-            handler.postDelayed(this, 300);
+            handler.postDelayed(this, s != null && s.isPlaying() ? 150 : 350);
         }
     };
+
+    private void centerCurrentLine(boolean jump) {
+        if (curIdx < 0) return;
+        int top = lv.getHeight() / 3;
+        // 用屏幕中心附近的行判断距离，避免小步更新被当成远距离跳转。
+        int near = lv.getFirstVisiblePosition() + lv.getChildCount() / 3;
+        if (!jump && Math.abs(curIdx - near) <= 5)
+            lv.smoothScrollToPositionFromTop(curIdx, top, 320);
+        else
+            lv.setSelectionFromTop(curIdx, top);
+    }
+
+    private void updateCurrentLine(long pos, boolean jump) {
+        int idx = Lyrics.indexAt(lines, pos);
+        if (idx != curIdx) {
+            curIdx = idx;
+            adapter.notifyDataSetChanged();
+            if (follow) centerCurrentLine(jump);
+        } else if (jump && follow) centerCurrentLine(true);
+    }
+
+    private void setFollow(boolean enabled) {
+        follow = enabled;
+        btnFollow.setVisibility(!enabled && !lines.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    private void bindTrack(Track t) {
+        if (t == curTrack && lyricSeq > 0) return;
+        ++lyricSeq;
+        curTrack = t;
+        if (offsetDialog != null) offsetDialog.dismiss();
+        handler.removeCallbacks(wordTicker);
+        wordTickerRunning = false;
+        lv.smoothScrollBy(0, 0);
+        lyrUserDriven = false;
+        lyrIdx = -1;
+        lines = java.util.Collections.emptyList();
+        curIdx = -2;
+        setFollow(true);
+        adapter.notifyDataSetChanged();
+        tvEmpty.setText(t == null ? "现在没有在播的歌" : "歌词加载中…");
+        tvEmpty.setVisibility(View.VISIBLE);
+        tvSong.setText(t == null ? "" : Lyrics.displayName(this, t));
+        tvSource.setText("");
+        btnFix.setVisibility(View.GONE);
+        btnManual.setVisibility(t == null ? View.GONE : View.VISIBLE);
+        btnOffset.setVisibility(t == null ? View.GONE : View.VISIBLE);
+        if (t != null) {
+            curOffsetMs = Lyrics.offsetOf(this, t.bvid);
+            refreshOffsetBtn();
+            loadLyrics(t, false);
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -85,15 +143,19 @@ public class LyricsActivity extends Activity {
         btnManual = findViewById(R.id.btnManualLyrics);
         btnOffset = findViewById(R.id.btnOffsetLyrics);
         lv = findViewById(R.id.lvLyrics);
+        btnFollow = findViewById(R.id.btnFollowLyrics);
         // 用户定：歌词滚动不显示右侧滚动条——切行跟随与手动滑动都不出白边（布局 scrollbars=none + 代码双保险）
         lv.setVerticalScrollBarEnabled(false);
         lv.setAdapter(adapter);
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
         lv.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override public void onScrollStateChanged(AbsListView v, int state) {
-                if (state != SCROLL_STATE_IDLE) lastUserScrollAt = System.currentTimeMillis();
+
                 // 棘轮触感只认手指驱动：触摸滚动置真、静止复位；自动跟随是平滑 glide、不经触摸态
-                if (state == SCROLL_STATE_TOUCH_SCROLL) lyrUserDriven = true;
+                if (state == SCROLL_STATE_TOUCH_SCROLL) {
+                    lyrUserDriven = true;
+                    if (!lines.isEmpty()) setFollow(false);
+                }
                 else if (state == SCROLL_STATE_IDLE) lyrUserDriven = false;
             }
             @Override public void onScroll(AbsListView v, int f, int c, int t) {
@@ -106,39 +168,40 @@ public class LyricsActivity extends Activity {
         });
         lv.setOnItemClickListener((p, v, pos, id) -> {
             PlayerService s = PlayerService.get();
-            if (s != null && pos < lines.size()) {
-                s.seekTo((int) lines.get(pos).timeMs + curOffsetMs);
-                lastUserScrollAt = 0;
-            }
+            if (s == null || s.current() != curTrack || !s.isPrepared() || pos >= lines.size()) return;
+            Lyrics.Line line = lines.get(pos);
+            long changed = line.timeMs + (long) curOffsetMs;
+            s.seekTo((int) Math.max(0, Math.min(changed, (long) s.getDuration())));
+            setFollow(true);
+            updateCurrentLine(line.timeMs, true);
         });
-
-        PlayerService s = PlayerService.get();
-        if (s == null || s.current() == null) {
-            tvEmpty.setText("现在没有在播的歌");
-            tvEmpty.setVisibility(View.VISIBLE);
-            return;
-        }
-        final Track t = s.current();
-        curTrack = t;
-        curOffsetMs = Lyrics.offsetOf(this, t.bvid);
-        btnOffset.setVisibility(View.VISIBLE);
-        refreshOffsetBtn();
-        btnOffset.setOnClickListener(v -> showOffsetDialog());
-        btnManual.setVisibility(View.VISIBLE);
+        btnFollow.setOnClickListener(v -> {
+            PlayerService s = PlayerService.get();
+            if (s == null || s.current() != curTrack) return;
+            setFollow(true);
+            updateCurrentLine(s.getPosition() - (long) curOffsetMs, true);
+        });
+        btnOffset.setOnClickListener(v -> {
+            PlayerService s = PlayerService.get();
+            if (s != null && s.current() == curTrack) showOffsetDialog();
+        });
         btnManual.setOnClickListener(v -> {
+            PlayerService s = PlayerService.get();
+            Track t = curTrack;
+            if (t == null || s == null || s.current() != t) return;
+            manualTrack = t;
             Intent it = new Intent(this, LyricsSearchActivity.class);
             it.putExtra("bvid", t.bvid);
             it.putExtra("title", t.title);
             it.putExtra("dur", t.durationSec);
             startActivityForResult(it, 7201);
         });
-        tvSong.setText(Lyrics.displayName(this, t));
-        tvSource.setText("歌词加载中…");
-        loadLyrics(t, false);
         btnFix.setOnClickListener(v -> {
+            PlayerService s = PlayerService.get();
+            if (s == null || curTrack == null || s.current() != curTrack) return;
             btnFix.setVisibility(View.GONE);
             tvSource.setText("正在换一版歌词…");
-            loadLyrics(t, true);
+            loadLyrics(curTrack, true);
         });
     }
 
@@ -146,13 +209,19 @@ public class LyricsActivity extends Activity {
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         // 手动搜索页里锁定/解锁了歌词：回来立刻按新结果重载
-        if (req == 7201 && res == RESULT_OK && curTrack != null) loadLyrics(curTrack, false);
+        if (req != 7201) return;
+        PlayerService s = PlayerService.get();
+        Track before = curTrack;
+        bindTrack(s == null ? null : s.current());
+        if (res == RESULT_OK && curTrack != null && curTrack == before && curTrack == manualTrack)
+            loadLyrics(curTrack, false);
+        manualTrack = null;
     }
 
     private void refreshOffsetBtn() {
         if (btnOffset == null) return;
-        btnOffset.setText(curOffsetMs == 0 ? "歌词偏移 ⏱"
-                : "歌词偏移 ⏱（" + (curOffsetMs > 0 ? "+" : "")
+        btnOffset.setText(curOffsetMs == 0 ? "歌词偏移"
+                : "歌词偏移（" + (curOffsetMs > 0 ? "+" : "")
                 + String.format(java.util.Locale.CHINA, "%.1f", curOffsetMs / 1000.0) + "s）");
     }
 
@@ -291,6 +360,8 @@ public class LyricsActivity extends Activity {
         brow.addView(done, dlp);
         android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this).setView(root).create();
         holder[0] = dlg;
+        offsetDialog = dlg;
+        dlg.setOnDismissListener(ignored -> { if (offsetDialog == dlg) offsetDialog = null; });
         dlg.show();
         // 底部半屏面板 + 不压暗背景：拖滑杆时上面的歌词实时滚动/扫光都看得见，摸得准
         if (dlg.getWindow() != null) {
@@ -308,20 +379,30 @@ public class LyricsActivity extends Activity {
         BiliApi api = new BiliApi(getApplicationContext());
         Lyrics.Cb cb = r -> {
             // 页面已销毁或已有更新的请求发出时，丢弃这次迟到/过期的回调
-            if (isFinishing() || isDestroyed() || mySeq != lyricSeq) return;
+            PlayerService s = PlayerService.get();
+            if (isFinishing() || isDestroyed() || mySeq != lyricSeq
+                    || s == null || s.current() != t || curTrack != t) return;
             if (r.has()) {
                 lines = r.lines;
                 tvEmpty.setVisibility(View.GONE);
                 tvSource.setText("来源：" + r.source + "（点任意一行可跳转）");
                 btnFix.setVisibility(View.VISIBLE);
-                adapter.notifyDataSetChanged();
                 curIdx = -2;
+                updateCurrentLine(s.getPosition() - (long) curOffsetMs, true);
                 if (next) android.widget.Toast.makeText(this, "已换一版歌词 🎵", android.widget.Toast.LENGTH_SHORT).show();
             } else {
-                tvSource.setText("");
                 btnFix.setVisibility(View.GONE);
-                tvEmpty.setText(next ? "没有其他候选版本了 😢" : "网易云 / LRCLIB / 酷狗 / 视频字幕都找过了，暂时没找到这首歌的歌词 😢");
-                tvEmpty.setVisibility(View.VISIBLE);
+                if (next && !lines.isEmpty()) {
+                    tvSource.setText("没有其他版本，继续显示当前歌词");
+                } else {
+                    tvSource.setText("");
+                    lines = java.util.Collections.emptyList();
+                    curIdx = -2;
+                    adapter.notifyDataSetChanged();
+                    setFollow(true);
+                    tvEmpty.setText("暂时没找到这首歌的歌词\n可以试试手动匹配");
+                    tvEmpty.setVisibility(View.VISIBLE);
+                }
             }
             // 歌词结果回来了：标题跟歌词走同一首（与播放页同口径）
             tvSong.setText(Lyrics.displayName(this, t));
@@ -334,16 +415,18 @@ public class LyricsActivity extends Activity {
         super.onResume();
         if (ThemeUtil.consumeDirty(this)) { recreate(); return; }
         handler.post(ticker);
-        handler.post(wordTicker);
+
     }
     @Override protected void onPause() {
         handler.removeCallbacks(ticker);
         handler.removeCallbacks(wordTicker);
+        wordTickerRunning = false;
         super.onPause();
     }
 
     /** 歌词行 ViewHolder：缓存主行/罗马音/译文三个 TextView 与（按需创建的）逐字视图，避免快速滚动时反复 findViewById */
     private static class Holder {
+        int row = -1;
         TextView tv, tvr, tvt;
         SyllableView sv;
     }
@@ -364,18 +447,20 @@ public class LyricsActivity extends Activity {
             } else {
                 h = (Holder) cv.getTag();
             }
+            h.row = p;
             Lyrics.Line line = lines.get(p);
             TextView tv = h.tv;
             boolean cur = p == curIdx;
             // 逐字模式：当前行且这行有逐字轴时，用 SyllableView 逐字扫光替代普通文本；
             // 没真逐字且用户开了「模拟扫字」时，按行时长现算一份模拟轴兜底（真数据永远优先）
-            long nextMs = p + 1 < lines.size() ? lines.get(p + 1).timeMs : line.timeMs + 6000;
-            List<Lyrics.Word> wlist = Lyrics.usableWords(line, nextMs);
-            if (wlist == null && Lyrics.isSimWords(LyricsActivity.this)) {
-                wlist = Lyrics.simWords(line, nextMs);
+            List<Lyrics.Word> wlist = null;
+            if (cur && Lyrics.isShowWords(LyricsActivity.this)) {
+                long nextMs = p + 1 < lines.size() ? lines.get(p + 1).timeMs : line.timeMs + 6000;
+                wlist = Lyrics.usableWords(line, nextMs);
+                if (wlist == null && Lyrics.isSimWords(LyricsActivity.this))
+                    wlist = Lyrics.simWords(line, nextMs);
             }
-            boolean useWords = cur && Lyrics.isShowWords(LyricsActivity.this)
-                    && wlist != null && wlist.size() >= 2;
+            boolean useWords = wlist != null && wlist.size() >= 2;
             SyllableView sv = h.sv;
             if (useWords) {
                 if (sv == null) {

@@ -33,9 +33,10 @@ public final class GlassRegressionTest extends Instrumentation {
             onMainChecked(this::testCaptureAndLifecycle);
             onMainChecked(this::testVectorControls);
             onMainChecked(this::testSurfacesAndLegacyIds);
+            testPlaybackLyrics();
             testThemePicker();
             for (String theme : new String[]{"glass", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
-            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, shader, theme picker, theme screenshots\n");
+            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, shader, playback lyrics, theme picker, theme screenshots\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "FAIL: " + android.util.Log.getStackTraceString(error));
@@ -205,6 +206,95 @@ public final class GlassRegressionTest extends Instrumentation {
             });
             waitForIdleSync();
         }
+    }
+
+    private void expectOnMain(java.util.function.BooleanSupplier observed, String failure) throws Exception {
+        for (int i = 0; i < 40; i++) {
+            java.util.concurrent.atomic.AtomicBoolean yes = new java.util.concurrent.atomic.AtomicBoolean();
+            onMainChecked(() -> yes.set(observed.getAsBoolean()));
+            if (yes.get()) return;
+            Thread.sleep(100);
+        }
+        throw new AssertionError(failure);
+    }
+
+    private void testPlaybackLyrics() throws Exception {
+        check(MainActivity.favoriteQueueIndex(1, 19, 21) == 19, "track 20 not in full favorites queue");
+        check(MainActivity.favoriteQueueIndex(2, 0, 21) == 20, "second page must start at track 21");
+        check(MainActivity.favoriteQueueIndex(2, 1, 21) == -1, "footer/empty row entered queue");
+        check(MainActivity.favoriteQueueIndex(1, -1, 21) == -1, "header entered queue");
+
+        File dir = new File(getTargetContext().getFilesDir(), "lyrics_v5");
+        check(dir.isDirectory() || dir.mkdirs(), "no lyrics cache test directory");
+        Track a = new Track("qa_lyrics_a", "第一首", "", "", 120);
+        Track b = new Track("qa_lyrics_b", "第二首", "", "", 120);
+        for (Track t : new Track[]{a, b}) {
+            StringBuilder lrc = new StringBuilder("#src:测试\n");
+            for (int n = 0; n < 25; n++)
+                lrc.append(String.format(java.util.Locale.ROOT, "[00:%02d.00]%s第%d行\n", n, t.title, n + 1));
+            try (FileOutputStream out = new FileOutputStream(new File(dir, t.bvid + ".lrc"))) {
+                out.write(lrc.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            new File(dir, t.bvid + ".w4").createNewFile();
+        }
+        // 只注入曲目/索引，既不会请求真实歌源，也不会修改用户播放档案。
+        PlayerService simulated = new PlayerService();
+        simulated.getQueue().add(a);
+        simulated.getQueue().add(b);
+        java.lang.reflect.Field index = PlayerService.class.getDeclaredField("index");
+        java.lang.reflect.Field instance = PlayerService.class.getDeclaredField("inst");
+        index.setAccessible(true);
+        instance.setAccessible(true);
+        index.setInt(simulated, 0);
+        PlayerService original = PlayerService.get();
+        Activity activity = null;
+        try {
+            runOnMainSync(() -> {
+                try { instance.set(null, simulated); }
+                catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+            });
+            Intent intent = new Intent(getTargetContext(), LyricsActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity = startActivitySync(intent);
+            android.widget.ListView list = activity.findViewById(R.id.lvLyrics);
+            View follow = activity.findViewById(R.id.btnFollowLyrics);
+            expectOnMain(() -> list.getCount() == 25 && list.getHeight() > 100, "initial lyrics did not load");
+            onMainChecked(() -> {
+                check(follow.getVisibility() == View.GONE, "follow button shown before a manual scroll");
+                float x = list.getWidth() / 2f, y = list.getHeight() * .82f;
+                long start = android.os.SystemClock.uptimeMillis();
+                sendTouch(list, start, start, android.view.MotionEvent.ACTION_DOWN, x, y);
+                for (int i = 1; i <= 6; i++)
+                    sendTouch(list, start, start + i * 18L, android.view.MotionEvent.ACTION_MOVE, x, y - i * 24f);
+                sendTouch(list, start, start + 150, android.view.MotionEvent.ACTION_UP, x, y - 168f);
+                check(follow.getVisibility() == View.VISIBLE, "manual scroll did not reveal return-to-lyrics");
+                follow.performClick();
+                check(follow.getVisibility() == View.GONE, "return-to-lyrics did not restore tracking");
+                try { index.setInt(simulated, 1); }
+                catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+            });
+            expectOnMain(() -> list.getCount() == 25
+                    && ((Lyrics.Line)list.getItemAtPosition(0)).text.equals("第二首第1行"),
+                    "lyrics did not switch to the newly playing track");
+        } finally {
+            Activity cleanup = activity;
+            runOnMainSync(() -> {
+                try { instance.set(null, original); }
+                catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+                if (cleanup != null) cleanup.finish();
+            });
+            for (Track t : new Track[]{a, b}) {
+                new File(dir, t.bvid + ".lrc").delete();
+                new File(dir, t.bvid + ".w4").delete();
+            }
+            waitForIdleSync();
+        }
+    }
+
+    private static void sendTouch(View view, long down, long at, int kind, float x, float y) {
+        android.view.MotionEvent event = android.view.MotionEvent.obtain(down, at, kind, x, y, 0);
+        try { view.dispatchTouchEvent(event); }
+        finally { event.recycle(); }
     }
 
     private void testVectorControls() {
