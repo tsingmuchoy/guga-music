@@ -186,7 +186,10 @@ public class VivoMusicBrowserService extends MediaBrowserService {
         }
     }
 
-    /** 本地音乐：本地歌单里的全部歌曲。 */
+    /** 本地音乐：本地歌单里的全部歌曲。
+     *  <p>⚠️ 当前不可达：{@link #onLoadChildren} 里 LIST_LOCAL 直接回空列表（用户要求只保留
+     *  「正在播放」）。实现保留以便日后恢复该列表；注意它读数据库，恢复时须挪到后台线程，
+     *  不要放回 Binder 回调里直接跑。 */
     private void loadLocal(final Result<List<MediaBrowser.MediaItem>> result, final int page) {
         // 与收藏列表同口径：60 秒后重读一次，避免导入/删除本地歌单后小部件一直显示旧列表。
         // 空快照也要重读（原先 isEmpty() 判断会让「删到空」永远停在空列表）。
@@ -205,7 +208,9 @@ public class VivoMusicBrowserService extends MediaBrowserService {
         result.sendResult(pageItems(localSnapshot, page, LIST_LOCAL));
     }
 
-    /** 收藏：B 站收藏夹里各收藏夹的歌曲（拉平）。未登录时按协议回 error_code=505。 */
+    /** 收藏：B 站收藏夹里各收藏夹的歌曲（拉平）。未登录时按协议回 error_code=505。
+     *  <p>⚠️ 当前不可达：{@link #onLoadChildren} 里 LIST_FAVORITE 直接回空列表。实现保留以便
+     *  日后恢复；恢复时注意它是一次网络级联（folders → 逐个 favTracks），必须留在后台回调链里。 */
     private void loadFavorite(final Result<List<MediaBrowser.MediaItem>> result, final int page) {
         PlayerService ps = PlayerService.get();
         final BiliApi api = ps == null ? null : ps.getApi();
@@ -292,11 +297,16 @@ public class VivoMusicBrowserService extends MediaBrowserService {
         if (page < 0 || page > Integer.MAX_VALUE / PAGE_SIZE) return out;
         int from = Math.min(page * PAGE_SIZE, src.size());
         int to = Math.min(src.size(), from + PAGE_SIZE);
+        // 分页标记要挂在"本页最后一个真正下发的条目"上：队列里可能有 null 占位，
+        // 若直接判 i == to-1，最后一条恰好为 null 时这个 extras 就丢了，
+        // 小部件拿不到 has_more 就提前停止加载。
+        int lastValid = -1;
+        for (int i = from; i < to; i++) if (src.get(i) != null) lastValid = i;
         for (int i = from; i < to; i++) {
             Track t = src.get(i);
             if (t == null) continue;
             Bundle extras = null;
-            if (i == to - 1) {
+            if (i == lastValid) {
                 extras = new Bundle();
                 extras.putBoolean(KEY_HAS_MORE, to < src.size());
                 extras.putInt(KEY_PAGE, page);
