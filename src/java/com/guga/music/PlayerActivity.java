@@ -27,28 +27,74 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
     private android.widget.LinearLayout llQualityChips;
     private final TextView[] chipViews = new TextView[5];
     private BiliApi api;
-    private boolean seeking = false;
+    private boolean seeking;
+    private Track seekTrack, pendingSeekTrack, boundTrack;
+    private long seekHoldUntil;
+    private int pendingSeekTarget;
+    private int shownSecond = -1, shownDuration = -1;
+    private int lyricOffsetMs;
+    private int lyricRequest;
     private final Handler handler = new Handler();
     private ObjectAnimator discSpin;
 
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             PlayerService s = PlayerService.get();
-            if (s != null && s.isPrepared() && !seeking) {
-                int dur = s.getDuration();
-                int pos = s.getPosition();
-                if (dur > 0) {
-                    sb.setMax(dur);
-                    sb.setProgress(pos);
-                    Track ct = s.current();
-                    lyView.setPosition(pos - (ct != null ? Lyrics.offsetOf(PlayerActivity.this, ct.bvid) : 0));
-                    tvPos.setText(Track.fmtDur(pos / 1000));
-                    tvDur.setText(Track.fmtDur(dur / 1000));
-                }
-            }
-            handler.postDelayed(this, 500);
+            refreshProgress(s);
+            handler.postDelayed(this, s != null && s.isPlaying() ? 250 : 500);
         }
     };
+
+    private static String clock(int seconds) { return seconds == 0 ? "00:00" : Track.fmtDur(seconds); }
+
+    private void showPosition(int ms, boolean jumpLyrics) {
+        int seconds = ms / 1000;
+        if (shownSecond != seconds) {
+            shownSecond = seconds;
+            tvPos.setText(clock(seconds));
+        }
+        lyView.setPosition(ms - (long) lyricOffsetMs, jumpLyrics);
+    }
+
+    private void showDuration(int ms) {
+        int seconds = ms > 0 ? ms / 1000 : -1;
+        if (shownDuration != seconds) {
+            shownDuration = seconds;
+            tvDur.setText(seconds < 0 ? "--:--" : clock(seconds));
+        }
+    }
+
+    private void refreshProgress(PlayerService s) {
+        int duration = s != null && s.isPrepared() ? s.getDuration() : 0;
+        if (sb.isEnabled() != (duration > 0)) sb.setEnabled(duration > 0);
+        if (seeking || duration <= 0) return;
+        int position = s.getPosition();
+        if (s.current() == pendingSeekTrack
+                && android.os.SystemClock.uptimeMillis() < seekHoldUntil
+                && Math.abs((long) position - pendingSeekTarget) > 500) {
+            position = pendingSeekTarget;
+        } else {
+            pendingSeekTrack = null;
+        }
+        if (sb.getMax() != duration) sb.setMax(duration);
+        if (sb.getProgress() != position) sb.setProgress(position);
+        showPosition(position, false);
+        showDuration(duration);
+    }
+
+    private void commitSeek(Track track, int target) {
+        PlayerService s = PlayerService.get();
+        int duration = s != null && s.isPrepared() ? s.getDuration() : 0;
+        if (track == null || s == null || s.current() != track || duration <= 0) {
+            refreshProgress(s);
+            return;
+        }
+        pendingSeekTrack = track;
+        pendingSeekTarget = Math.max(0, Math.min(target, duration));
+        seekHoldUntil = android.os.SystemClock.uptimeMillis() + 850;
+        showPosition(pendingSeekTarget, true);
+        s.seekTo(pendingSeekTarget);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -81,6 +127,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         llQualityChips = findViewById(R.id.llQualityChips);
         buildQualityChips();
         sb = findViewById(R.id.sbProgress);
+        sb.setEnabled(false);
         lvQueue = findViewById(R.id.lvQueue);
         tvQueueTitle = findViewById(R.id.tvQueueTitle);
         tvQueueEmpty = findViewById(R.id.tvQueueEmpty);
@@ -123,13 +170,26 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         setupGradientChrome();
         sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b, int prog, boolean fromUser) {
-                if (fromUser) tvPos.setText(Track.fmtDur(prog / 1000));
+                if (!fromUser) return;
+                PlayerService s = PlayerService.get();
+                if (!seeking) {
+                    // 键盘或无障碍滚动没有开始/结束拖动回调，也必须提交。
+                    commitSeek(s == null ? null : s.current(), prog);
+                } else if (seekTrack != null && s != null && s.current() == seekTrack) {
+                    showPosition(prog, true);
+                }
             }
-            @Override public void onStartTrackingTouch(SeekBar b) { seeking = true; }
+            @Override public void onStartTrackingTouch(SeekBar b) {
+                PlayerService s = PlayerService.get();
+                seeking = true;
+                seekTrack = s == null ? null : s.current();
+                pendingSeekTrack = null;
+            }
             @Override public void onStopTrackingTouch(SeekBar b) {
                 seeking = false;
-                PlayerService s = PlayerService.get();
-                if (s != null) s.seekTo(b.getProgress());
+                Track selected = seekTrack;
+                seekTrack = null;
+                commitSeek(selected, b.getProgress());
             }
         });
         // 唱片旋转动画：18 秒一圈，匀速
@@ -143,12 +203,17 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
     }
 
     private void loadLyrics(final Track t) {
+        final int request = ++lyricRequest;
+        lyricOffsetMs = Lyrics.offsetOf(this, t.bvid);
         lyView.setPlaceholder("歌词加载中…");
         Lyrics.fetchFor(this, t, api, r -> {
             PlayerService s = PlayerService.get();
-            if (s == null || s.current() == null || !t.bvid.equals(s.current().bvid)) return;
-            if (r.has()) lyView.setLines(r.lines, r.source);
-            else lyView.setPlaceholder("暂无歌词（点我看全屏）");
+            if (isFinishing() || isDestroyed() || request != lyricRequest
+                    || s == null || s.current() != t) return;
+            if (r.has()) {
+                lyView.setLines(r.lines, r.source);
+                lyView.setPosition(s.getPosition() - (long) lyricOffsetMs, true);
+            } else lyView.setPlaceholder("暂无歌词（点我手动匹配）");
             // 歌词回来了：标题/歌手跟歌词走同一首（手动锁定优先，其次自动匹配，否则视频标题）
             tvTitle.setText(Lyrics.displayName(this, t));
             tvAuthor.setText(Lyrics.displayArtist(this, t));
@@ -570,7 +635,12 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         if (s != null) {
             s.addListener(this);
             Track t = s.current();
-            if (t != null) onTrackChanged(t);
+            if (t != null) {
+                boolean alreadyBound = boundTrack == t;
+                onTrackChanged(t);
+                // 回来时歌词设置可能改过；读取新偏移和歌词版本，但不重置进度。
+                if (alreadyBound) loadLyrics(t);
+            }
             refreshQuality();
             onStateChanged(s.isPlaying());
             queueAdapter.notifyDataSetChanged();
@@ -598,7 +668,9 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
 
     @Override
     public void onTrackChanged(Track t) {
-        loadLyrics(t);
+        boolean changed = boundTrack != t;
+        boundTrack = t;
+        if (changed) loadLyrics(t);
         scheduleSheetBlur(900);
         tvTitle.setText(Lyrics.displayName(this, t));
         tvAuthor.setText(Lyrics.displayArtist(this, t));
@@ -608,12 +680,19 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
             if (url == null) return;
             PlayerService svc = PlayerService.get();
             Track cur = svc == null ? null : svc.current();
-            if (cur == null || !t.bvid.equals(cur.bvid)) return;
+            if (isFinishing() || isDestroyed() || cur != t) return;
             ImgLoader.loadDisc(ivCover, url);
             if (backdropView != null) ImgLoader.load(backdropView, url);
         });
-        sb.setProgress(0);
-        tvPos.setText("00:00");
+        if (changed) {
+            seekTrack = null;
+            pendingSeekTrack = null;
+            sb.setProgress(0);
+            sb.setEnabled(false);
+            showPosition(0, true);
+        }
+        showDuration(t.durationSec > 0 ? t.durationSec * 1000 : 0);
+        refreshProgress(PlayerService.get());
         queueAdapter.notifyDataSetChanged();
         refreshQueueMeta();
         scrollQueueToCurrent();

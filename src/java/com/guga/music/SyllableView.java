@@ -23,6 +23,7 @@ private int[] grad;
 private float textPx;
 private float lineHeightPx;
 private int layoutWidth = -1;
+private float[] wordWidths = new float[0];
 private final List<List<Lyrics.Word>> rows = new ArrayList<>();
 private final List<Float> rowWidths = new ArrayList<>();
 
@@ -30,8 +31,11 @@ public SyllableView(Context c) { super(c); }
 
 public void setWords(List<Lyrics.Word> ws, float textSizeSp, int baseColor, int[] gradColors) {
 words = ws;
+if (!java.util.Arrays.equals(grad, gradColors)) {
 grad = gradColors;
-float density = getResources().getDisplayMetrics().density;
+updateShader(getWidth());
+}
+float density = getResources().getDisplayMetrics().scaledDensity;
 textPx = textSizeSp * density;
 basePaint.setTextSize(textPx);
 sungPaint.setTextSize(textPx);
@@ -54,8 +58,11 @@ layoutWidth = w;
 rows.clear(); rowWidths.clear();
 List<Lyrics.Word> row = new ArrayList<>();
 float rw = 0;
+if (wordWidths.length < words.size()) wordWidths = new float[words.size()];
+int i = 0;
 for (Lyrics.Word word : words) {
 float ww = basePaint.measureText(word.text);
+wordWidths[i++] = ww;
 if (!row.isEmpty() && rw + ww > w) {
 rows.add(row); rowWidths.add(rw);
 row = new ArrayList<>(); rw = 0;
@@ -73,19 +80,27 @@ int h = (int) Math.ceil(rows.size() * lineHeightPx);
 setMeasuredDimension(w, h);
 }
 
+private void updateShader(int width) {
+sungPaint.setShader(grad == null || grad.length < 2 ? null
+        : new LinearGradient(0, 0, Math.max(1, width), 0, grad, null, Shader.TileMode.CLAMP));
+}
+
+@Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+super.onSizeChanged(w, h, ow, oh);
+if (w != ow) updateShader(w);
+}
+
 @Override protected void onDraw(Canvas canvas) {
 if (words == null || words.isEmpty()) return;
 int w = getWidth();
 ensureLayout(w);
-if (grad != null && grad.length > 0) {
-sungPaint.setShader(new LinearGradient(0, 0, Math.max(1, w), 0, grad, null, Shader.TileMode.CLAMP));
-}
+int i = 0;
 float baseline0 = textPx * 1.08f;
 for (int r = 0; r < rows.size(); r++) {
 float x = Math.max(0, (w - rowWidths.get(r)) / 2f);
 float baseline = baseline0 + r * lineHeightPx;
 for (Lyrics.Word word : rows.get(r)) {
-float ww = basePaint.measureText(word.text);
+float ww = wordWidths[i++];
 long wEnd = word.startMs + Math.max(1, word.durMs);
 if (posMs >= wEnd) {
 canvas.drawText(word.text, x, baseline, sungPaint);

@@ -129,5 +129,20 @@
             android:textColor="?attr/gTextFaint"
             android:textSize="15sp"
             android:visibility="gone" />
+        <com.guga.music.GlassTextView
+            android:id="@+id/btnFollowLyrics"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_gravity="bottom|end"
+            android:layout_marginEnd="16dp"
+            android:layout_marginBottom="10dp"
+            android:background="@drawable/bg_chip_selected"
+            android:gravity="center"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="回到当前歌词"
+            android:textColor="?attr/gOnAccent"
+            android:textSize="13sp"
+            android:visibility="gone" />
     </FrameLayout>
 </LinearLayout>

@@ -52,7 +52,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private boolean searchMore = true;
     private View searchFooter;
     private List<Track> favTracksAll = new ArrayList<>();
+    private static final int FAV_PAGE_SIZE = 20;
     private int favPage = 1;
+    private int playRequest;
     private int favTotalPages = 0;
     private BiliApi.FavFolder favOpenFolder;
     private float swipeBackPx, swipeBackSlopPx;
@@ -279,6 +281,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         lvMain.setOnItemClickListener((p, v, pos, id) -> {
             Haptics.tick(this);
             final int idx = pos - lvMain.getHeaderViewsCount();
+            if (idx < 0) return;
             if (tab == 1 && favLocalMode) {
                 if (idx < localLists.size()) {
                     LocalDb.Playlist pl = localLists.get(idx);
@@ -290,7 +293,13 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             } else if (tab == 1 && !favShowingTracks) {
                 if (idx < folders.size()) openFolder(folders.get(idx));
             } else if (tab != 3) {
-                if (idx < displayTracks.size()) playTracks(new ArrayList<>(displayTracks), idx);
+                if (idx >= displayTracks.size()) return;
+                if (tab == 1 && favShowingTracks) {
+                    int queueIndex = favoriteQueueIndex(favPage, idx, favTracksAll.size());
+                    if (queueIndex >= 0) playTracks(new ArrayList<>(favTracksAll), queueIndex);
+                } else {
+                    playTracks(new ArrayList<>(displayTracks), idx);
+                }
             }
         });
         lvMain.setOnItemLongClickListener((p, v, pos, id) -> {
@@ -1287,7 +1296,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 favTracksAll.clear();
                 favTracksAll.addAll(v);
                 favPage = 1;
-                favTotalPages = (v.size() + 19) / 20;
+                favTotalPages = (v.size() + FAV_PAGE_SIZE - 1) / FAV_PAGE_SIZE;
                 lvMain.setAdapter(trackAdapter);
                 showFavPage();
                 hint(v.isEmpty() ? "这个收藏夹是空的" : null);
@@ -1306,10 +1315,16 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         });
     }
 
+    static int favoriteQueueIndex(int page, int row, int count) {
+        if (page < 1 || row < 0 || row >= FAV_PAGE_SIZE) return -1;
+        long absolute = (page - 1L) * FAV_PAGE_SIZE + row;
+        return absolute < count ? (int) absolute : -1;
+    }
+
     /** 收藏夹内容页分页：每页 20 条（夹子几百首也不怕翻） */
     private void showFavPage() {
-        int from = (favPage - 1) * 20;
-        int to = Math.min(from + 20, favTracksAll.size());
+        int from = (favPage - 1) * FAV_PAGE_SIZE;
+        int to = Math.min(from + FAV_PAGE_SIZE, favTracksAll.size());
         displayTracks.clear();
         displayTracks.addAll(favTracksAll.subList(from, to));
         trackAdapter.notifyDataSetChanged();
@@ -1448,17 +1463,26 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     // ---------------- 播放 ----------------
     private void playTracks(List<Track> tracks, int pos) {
+        final int request = ++playRequest;
+        if (PlayerService.get() != null) {
+            startPlayback(tracks, pos);
+            return;
+        }
         PlayerService.ensureStarted(this);
         new Handler().postDelayed(() -> {
-            PlayerService s = PlayerService.get();
-            if (s == null) {
-                Toast.makeText(this, "播放服务还没起来，再点一次试试", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            s.playQueue(tracks, pos);
-            // 350ms 内用户可能已退出页面：歌照播，但别从已销毁的页面拉起播放页（后台启动会被系统拦）
-            if (!isFinishing() && !isDestroyed()) startActivity(new Intent(this, PlayerActivity.class));
+            if (request == playRequest) startPlayback(tracks, pos);
         }, 350);
+    }
+
+    private void startPlayback(List<Track> tracks, int pos) {
+        PlayerService s = PlayerService.get();
+        if (s == null) {
+            if (!isFinishing() && !isDestroyed())
+                Toast.makeText(this, "播放服务还没起来，再点一次试试", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        s.playQueue(tracks, pos);
+        if (!isFinishing() && !isDestroyed()) startActivity(new Intent(this, PlayerActivity.class));
     }
 
     @Override

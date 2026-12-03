@@ -61,6 +61,10 @@ public class PlayerService extends Service {
     private int statPendingSec;
     private final List<Track> queue = new ArrayList<>();
     private int index = -1;
+    private boolean queueDirty = true;
+    private volatile int queueEpoch;
+    private static final java.util.concurrent.ExecutorService QUEUE_IO =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
     private boolean playing = false;
     private boolean prepared = false;
     private boolean preparing = false;
@@ -510,6 +514,7 @@ public class PlayerService extends Service {
         }
         queue.clear();
         queue.addAll(tracks);
+        queueDirty = true;
         index = Math.max(0, Math.min(start, queue.size() - 1));
         startTrack();
         // 整份队列被替换（不只是切歌），显式通知一次；fireTrack 也会通知，两处都留着更保险
@@ -646,6 +651,7 @@ public class PlayerService extends Service {
                     t.cover = full.cover;
                     t.author = full.author;
                     t.durationSec = full.durationSec;
+                    queueDirty = true;
                     fireTrack(t);
                     history.add(t);
                     statPlay(t);
@@ -1066,23 +1072,39 @@ public class PlayerService extends Service {
 
     // ---------------- 状态持久化（防系统杀服务后队列丢失） ----------------
     private void persistState() {
-        try {
-            JSONArray arr = new JSONArray();
-            for (Track t : queue) {
-                JSONObject o = new JSONObject();
-                o.put("bvid", t.bvid);
-                o.put("cid", t.cid);
-                o.put("title", t.title);
-                o.put("cover", t.cover);
-                o.put("author", t.author);
-                o.put("duration", t.durationSec);
-                arr.put(o);
-            }
-            getSharedPreferences("player_state", MODE_PRIVATE).edit()
-                    .putString("queue_json", arr.toString())
-                    .putInt("index", index)
-                    .apply();
-        } catch (Exception ignored) {}
+        android.content.SharedPreferences prefs = getSharedPreferences("player_state", MODE_PRIVATE);
+        final int selected = index;
+        if (!queueDirty) {
+            // 通过同一队列落盘，避免新的索引与旧收藏夹的 JSON 暂时配错。
+            int epoch = queueEpoch;
+            QUEUE_IO.execute(() -> {
+                if (epoch == queueEpoch) prefs.edit().putInt("index", selected).apply();
+            });
+            return;
+        }
+        queueDirty = false;
+        int epoch = ++queueEpoch;
+        List<Track> snapshot = new ArrayList<>(queue);
+        QUEUE_IO.execute(() -> {
+            try {
+                if (epoch != queueEpoch) return;
+                JSONArray arr = new JSONArray();
+                for (Track t : snapshot) {
+                    JSONObject o = new JSONObject();
+                    o.put("bvid", t.bvid);
+                    o.put("cid", t.cid);
+                    o.put("title", t.title);
+                    o.put("cover", t.cover);
+                    o.put("author", t.author);
+                    o.put("duration", t.durationSec);
+                    arr.put(o);
+                }
+                if (epoch == queueEpoch) prefs.edit()
+                        .putString("queue_json", arr.toString())
+                        .putInt("index", selected)
+                        .apply();
+            } catch (Exception ignored) {}
+        });
     }
 
     private void persistPos() {

@@ -4,6 +4,8 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.util.AttributeSet;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import android.view.View;
 
 import java.util.ArrayList;
@@ -18,12 +20,12 @@ public class LyricsView extends View {
     // 换行平滑：当前行中心用浮动值 animCenter 做 500ms 减速滑动，不再整行直跳
     private float animCenter = -1;
     private android.animation.ValueAnimator scrollAnim;
-    private final Paint pCur = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pNear = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pFar = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint pCur = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint pNear = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint pFar = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pHint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pRoma = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pTrans = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint pRoma = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint pTrans = new TextPaint(Paint.ANTI_ALIAS_FLAG);
 
     public LyricsView(Context c, AttributeSet a) {
         super(c, a);
@@ -50,13 +52,11 @@ public class LyricsView extends View {
     }
 
     /** 副行（罗马音/译文）绘制：过长截断、居中 */
-    private void drawFit(Canvas canvas, String text, Paint p, float cx, float baseline, float maxW) {
-        if (text == null) return;
-        if (p.measureText(text) > maxW) {
-            while (text.length() > 1 && p.measureText(text + "…") > maxW) text = text.substring(0, text.length() - 1);
-            text = text + "…";
-        }
-        canvas.drawText(text, cx, baseline, p);
+    private void drawFit(Canvas canvas, String text, TextPaint p, float cx, float baseline, float maxW) {
+        if (text == null || maxW <= 0) return;
+        // 一次计算省略位置，保留完整字符，避免长歌词在每个动画帧反复截尾测量。
+        CharSequence fitted = TextUtils.ellipsize(text, p, maxW, TextUtils.TruncateAt.END);
+        canvas.drawText(fitted, 0, fitted.length(), cx, baseline, p);
     }
 
     @Override
@@ -85,14 +85,14 @@ public class LyricsView extends View {
 
     public boolean hasLines() { return !lines.isEmpty(); }
 
-    public void setPosition(long posMs) {
+    public void setPosition(long posMs, boolean jump) {
         if (lines.isEmpty()) return;
         int idx = Lyrics.indexAt(lines, posMs);
-        if (idx != cur) {
+        if (idx != cur || jump && scrollAnim != null) {
             float start = animCenter >= 0 ? animCenter : (cur < 0 ? idx : cur);
             cur = idx;
             if (scrollAnim != null) { scrollAnim.cancel(); scrollAnim = null; }
-            if (start == idx) {
+            if (jump || Math.abs(start - idx) > 4 || start == idx) {
                 animCenter = idx;
                 invalidate();
                 return;
@@ -161,16 +161,10 @@ public class LyricsView extends View {
                 }
                 continue;
             }
-            Paint p = Math.abs(off) == 1 ? pNear : pFar;
+            TextPaint p = Math.abs(off) == 1 ? pNear : pFar;
             Paint.FontMetrics fm = p.getFontMetrics();
             float y = cy + off * rowH - (fm.ascent + fm.descent) / 2 + shift;
-            String text = lines.get(i).text;
-            float maxW = w - 24;
-            if (p.measureText(text) > maxW) {
-                while (text.length() > 1 && p.measureText(text + "…") > maxW) text = text.substring(0, text.length() - 1);
-                text = text + "…";
-            }
-            canvas.drawText(text, cx, y, p);
+            drawFit(canvas, lines.get(i).text, p, cx, y, w - 24);
         }
     }
 }
