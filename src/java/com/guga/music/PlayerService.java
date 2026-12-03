@@ -153,8 +153,8 @@ public class PlayerService extends Service {
 
     public static void ensureStarted(Context ctx) {
         Intent it = new Intent(ctx, PlayerService.class);
-        if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(it);
-        else ctx.startService(it);
+        // minSdk 27：startForegroundService 从 API 26 起可用，不再需要 startService 兜底
+        ctx.startForegroundService(it);
     }
 
     @Override
@@ -1240,7 +1240,8 @@ public class PlayerService extends Service {
     };
 
     private void ensureFocusRequest() {
-        if (focusReq != null || Build.VERSION.SDK_INT < 26) return;
+        // minSdk 27：AudioFocusRequest 是 API 26 引入的，不再需要低版本兜底
+        if (focusReq != null) return;
         focusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -1256,13 +1257,8 @@ public class PlayerService extends Service {
         if (audioMgr == null || focusHeld) return;
         try {
             int r;
-            if (Build.VERSION.SDK_INT >= 26) {
-                ensureFocusRequest();
-                r = audioMgr.requestAudioFocus(focusReq);
-            } else {
-                r = audioMgr.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC,
-                        AudioManager.AUDIOFOCUS_GAIN);
-            }
+            ensureFocusRequest();
+            r = audioMgr.requestAudioFocus(focusReq);
             if (r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                 focusHeld = true;
                 if (islandYield) {
@@ -1312,7 +1308,7 @@ public class PlayerService extends Service {
                     | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
             Intent open = new Intent(this, PlayerActivity.class);
             open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+            int fl = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
             session.setSessionActivity(PendingIntent.getActivity(this, 9, open, fl));
             session.setCallback(new MediaSession.Callback() {
                 @Override public void onPlay() { if (!playing) toggle(); }
@@ -1820,9 +1816,8 @@ public class PlayerService extends Service {
 
     private android.view.WindowManager.LayoutParams islandLp() {
         float d = getResources().getDisplayMetrics().density;
-        int type = Build.VERSION.SDK_INT >= 26
-                ? android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                : android.view.WindowManager.LayoutParams.TYPE_PHONE;
+        // minSdk 27：TYPE_PHONE 从 API 26 起就不允许普通应用用了，恒走 OVERLAY
+        int type = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
         android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(
                 (int) (134 * d),
                 android.view.WindowManager.LayoutParams.WRAP_CONTENT,
@@ -1986,9 +1981,8 @@ public class PlayerService extends Service {
     }
 
     private android.view.WindowManager.LayoutParams sbLp() {
-        int type = Build.VERSION.SDK_INT >= 26
-                ? android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                : android.view.WindowManager.LayoutParams.TYPE_PHONE;
+        // minSdk 27：TYPE_PHONE 从 API 26 起就不允许普通应用用了，恒走 OVERLAY
+        int type = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
         android.content.SharedPreferences sp3 = getSharedPreferences("player", MODE_PRIVATE);
         int sbW = (int) (getResources().getDisplayMetrics().widthPixels
                 * sp3.getInt("sb_width", 100) / 100.0);
@@ -2012,26 +2006,23 @@ public class PlayerService extends Service {
 
     // ---------------- 通知 ----------------
     private void createChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            nm.createNotificationChannel(new NotificationChannel(CH, "播放控制", NotificationManager.IMPORTANCE_LOW));
-        }
+        // minSdk 27：通知渠道是 API 26 起的必备项，无条件创建
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        nm.createNotificationChannel(new NotificationChannel(CH, "播放控制", NotificationManager.IMPORTANCE_LOW));
     }
 
     private PendingIntent act(String action, int code) {
         Intent it = new Intent(this, PlayerService.class).setAction(action);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getService(this, code, it, flags);
     }
 
     private Notification buildNotification(String title, String text) {
         Intent open = new Intent(this, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         PendingIntent content = PendingIntent.getActivity(this, 0, open, flags);
-        Notification.Builder b = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(this, CH)
-                : new Notification.Builder(this);
+        Notification.Builder b = new Notification.Builder(this, CH);   // minSdk 27：带渠道的构造从 API 26 起
         b.setContentTitle(title)
                 .setContentText(text)
                 .setSmallIcon(R.drawable.ic_stat_apollo)
@@ -2133,11 +2124,8 @@ public class PlayerService extends Service {
         // 归还音频焦点：进程还活着时系统不会自动回收，别的音乐 App 会一直拿不到焦点
         try {
             if (focusHeld && audioMgr != null) {
-                if (Build.VERSION.SDK_INT >= 26) {
-                    if (focusReq != null) audioMgr.abandonAudioFocusRequest(focusReq);
-                } else {
-                    audioMgr.abandonAudioFocus(focusListener);
-                }
+                // minSdk 27：AudioFocusRequest 恒可用
+                if (focusReq != null) audioMgr.abandonAudioFocusRequest(focusReq);
                 focusHeld = false;
             }
         } catch (Exception ignored) {}

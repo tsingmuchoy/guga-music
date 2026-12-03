@@ -49,7 +49,8 @@ jobUse = use;
 jobBrute = brute;
 cancelFlag = false;
 Intent it = new Intent(ctx, ImportService.class);
-if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(it); else ctx.startService(it);
+// minSdk 27：startForegroundService 从 API 26 起就有，不再需要 startService 兜底
+ctx.startForegroundService(it);
 }
 
 public static void cancel() { cancelFlag = true; }
@@ -59,11 +60,10 @@ public static boolean isRunning() { return state == ST_RUNNING; }
 
 @Override public void onCreate() {
 super.onCreate();
-if (Build.VERSION.SDK_INT >= 26) {
+// minSdk 27：通知渠道是 API 26 起的必备项，无条件创建
 NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
 if (nm != null) nm.createNotificationChannel(
 new NotificationChannel(CH, "歌单导入", NotificationManager.IMPORTANCE_LOW));
-}
 }
 
 @Override public int onStartCommand(Intent it, int flags, int startId) {
@@ -176,10 +176,9 @@ if (nm != null) nm.notify(NID, n);
 private Notification buildNotif(String title, String text, int done, int total, boolean ongoing) {
 Intent open = new Intent(this, PlaylistImportActivity.class);
 open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
 PendingIntent content = PendingIntent.getActivity(this, 77, open, flags);
-Notification.Builder b = Build.VERSION.SDK_INT >= 26
-? new Notification.Builder(this, CH) : new Notification.Builder(this);
+Notification.Builder b = new Notification.Builder(this, CH);   // minSdk 27：带渠道的构造从 API 26 起
 b.setContentTitle(title)
 .setContentText(text)
 .setSmallIcon(ongoing ? android.R.drawable.stat_sys_download : android.R.drawable.stat_sys_download_done)
@@ -191,7 +190,7 @@ if (ongoing) {
 Intent ci = new Intent(this, ImportService.class);
 ci.setAction("cancel");
 PendingIntent cp = PendingIntent.getService(this, 78, ci,
-PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
+PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 b.addAction(R.drawable.ic_cross, "取消导入", cp);
 }
 return b.build();
