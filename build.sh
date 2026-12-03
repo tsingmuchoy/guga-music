@@ -4,8 +4,11 @@ set -e
 cd "$(dirname "$0")"
 JAVA_HOME="${JAVA_HOME:-$HOME/tools/jdk17}"
 ANDROID_SDK="${ANDROID_SDK:-$HOME/tools/android-sdk}"
-# compileSdk 与 targetSdk 口径固定为 API 37（Android 17），minSdk 27（Android 8.1）。
+# targetSdk 固定为 API 37（Android 17），minSdk 27（Android 8.1）；compileSdk 取已安装的最新平台。
 # 这三个值与 src/AndroidManifest.xml 的 <uses-sdk> 必须一致，改一处就要同步另一处。
+# 注意：Google 尚未发布 android-37 平台包（2026-12-04 查 dl.google.com 官方索引，
+# 最新平台为 android-36；build-tools 37.0.0 已有），所以 PLAT_VER 兜底取 36，
+# 等 37 平台包发布后再改；targetSdk 37 只是 Manifest 声明，不依赖平台包。
 # minSdk 27 的由来：主题用了 windowLightNavigationBar（API 27 引入），
 # 与其分目录维护两套主题，不如把门槛提到 27，让该属性在所有目标设备上生效。
 MIN_SDK=27
@@ -14,7 +17,7 @@ TARGET_SDK=37
 BT_VER="${BT_VER:-$(ls "$ANDROID_SDK/build-tools" 2>/dev/null | sort -V | tail -1)}"
 PLAT_VER="${PLAT_VER:-$(ls "$ANDROID_SDK/platforms" 2>/dev/null | sed 's/^android-//' | sort -V | tail -1)}"
 BT="$ANDROID_SDK/build-tools/${BT_VER:-37.0.0}"
-AJ="$ANDROID_SDK/platforms/android-${PLAT_VER:-37}/android.jar"
+AJ="$ANDROID_SDK/platforms/android-${PLAT_VER:-36}/android.jar"
 # 工具的磁盘命名随 build-tools 版本不同：aapt2 / zipalign 是 .exe，
 # d8 / apksigner 只有 .bat。Git Bash 会自动补 .exe 但不会补 .bat，逐个探测。
 tool() {

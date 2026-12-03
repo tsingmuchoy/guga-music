@@ -18,7 +18,10 @@ jobs:
     env:
       ANDROID_SDK: /usr/local/lib/android/sdk
       BT_VER: 37.0.0
-      PLAT_VER: '37'
+      # 注意：Google 尚未发布 android-37 平台包（2026-12-04 查 dl.google.com 官方
+      # 索引，最新平台为 android-36；build-tools 37.0.0 已有）。targetSdk 37 只是
+      # Manifest 里的声明，编译用 36；等 37 平台包发布后再把这里改成 37。
+      PLAT_VER: '36'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -29,7 +32,7 @@ jobs:
         with:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
-      - run: sdkmanager 'platforms;android-37' 'build-tools;37.0.0'
+      - run: sdkmanager 'platforms;android-36' 'build-tools;37.0.0'
       - name: Build development APK
         run: bash build.sh 1 1.53.0-dev
       - name: Enable KVM

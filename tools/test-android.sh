@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Android instrumentation 回归（CI 与本地共用）。版本口径与 build.sh / Manifest 保持一致：
-# minSdk 27、targetSdk 37、compileSdk 37。
+# minSdk 27、targetSdk 37、compileSdk 取已安装最新平台（目前 android-36；
+# Google 尚未发布 android-37 平台包）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${ANDROID_SDK:?Set ANDROID_SDK to the Android SDK directory}"
 MIN_SDK="${MIN_SDK:-27}"
 BT_VER="${BT_VER:-37.0.0}"
-PLAT_VER="${PLAT_VER:-37}"
+PLAT_VER="${PLAT_VER:-36}"
 BT="$ANDROID_SDK/build-tools/$BT_VER"
 AJ="$ANDROID_SDK/platforms/android-$PLAT_VER/android.jar"
 OUT="$PWD/build-manual"

@@ -31,6 +31,8 @@
 - 必须先重启再写入：真机实测写入后 force-stop 会被小部件退出时复位名单。
 - 蓝河提示：重启后需要重新设置，需要锁定原子随身听后台（防止值被复位）。
 - shell 权限（adb / Shizuku）即可，不需要 root。
+- fail-closed：读值 adb 失败、名单 JSON 解析失败时直接退出，绝不写备份、
+  绝不覆盖现有名单——读不到就当没连上手机处理，不猜空名单。
 """
 import json
 import os
@@ -70,8 +72,10 @@ def adb_run(*args, quiet=False):
 
 
 def get():
-    """读当前系统包名列表；null/空统一返回空串。"""
-    out = adb_run("shell", "settings", "get", NS, KEY, quiet=True)
+    """读当前系统包名列表；null/空统一返回空串。
+    adb 本身失败（没连手机、未授权等）直接退出：返回 "" 会被主流程误读成
+    「名单是空的」，随后写进仅含本应用的单条目名单，把别的音乐 App 全清掉。"""
+    out = adb_run("shell", "settings", "get", NS, KEY)
     val = out.replace("\r", "").strip().splitlines()
     val = val[0].strip() if val else ""
     return "" if val in ("null", "") else val
@@ -96,15 +100,18 @@ def restart_widget():
 
 
 def build_list(cur, pkg):
-    """读当前 JSON 数组 -> contains 去重后 append 包名 -> 序列化（与蓝河 pi1 case0 一致）。"""
+    """读当前 JSON 数组 -> contains 去重后 append 包名 -> 序列化（与蓝河 pi1 case0 一致）。
+    解析失败或不是数组时直接退出：静默 items=[] 会把现有名单整个丢掉，
+    只剩本应用一个包名。"""
     items = []
     if cur and cur != "null":
         try:
             parsed = json.loads(cur)
-            if isinstance(parsed, list):
-                items = [str(x) for x in parsed]
         except Exception:
-            items = []
+            fail("当前名单 JSON 无法解析，拒绝写入（原名单未动）：%s" % cur)
+        if not isinstance(parsed, list):
+            fail("当前名单不是 JSON 数组，拒绝写入（原名单未动）：%s" % cur)
+        items = [str(x) for x in parsed]
     if pkg not in items:
         items.append(pkg)
     return json.dumps(items, ensure_ascii=False, separators=(",", ":"))
@@ -133,10 +140,11 @@ def main():
                 put(old)
             print("✔ 已还原：%s:%s = %s" % (NS, KEY, get()))
             BACKUP.unlink()
+            restart_widget()
+            print("✔ 已重启小部件（名单已还原到写入前的值）")
         else:
+            # 没有备份 = 从没成功写过：无事可恢复，不重启、不报"已回到默认名单"
             print("✘ 没有备份文件 %s（尚未写入过，无需恢复）" % BACKUP, file=sys.stderr)
-        restart_widget()
-        print("✔ 已重启小部件（回到系统默认名单）")
         return
 
     if mode and mode.startswith("-"):
@@ -144,7 +152,9 @@ def main():
 
     # 正常流程：备份 -> 重启 -> 重读 -> 追加 -> 写入 -> 验证
     cur = get()
-    # 蓝河式备份：首次写入前把系统原值存下来，只备份一次
+    # 蓝河式备份：首次写入前把系统原值存下来，只备份一次。
+    # get() 已 fail-closed：能到这里说明读值成功，"null" 备份只代表名单本来就是空的，
+    # 不会把"没连上手机"误写成空名单备份（否则 --restore 会反手 delete 掉原名单）。
     if not BACKUP.exists():
         BACKUP.write_text(cur or "null", encoding="utf-8")
     print("▶ 当前系统包名列表：%s" % (cur or "（空）"))

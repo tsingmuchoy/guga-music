@@ -726,13 +726,17 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
     }
 
     private final BaseAdapter queueAdapter = new BaseAdapter() {
+        // 三处（getCount/getItem/getView）共用同一份快照：各调一次 getQueue() 会拿到
+        // 三份独立快照，队列在两次调用之间缩水就 IndexOutOfBoundsException。
+        // getCount 每轮布局必先调，以它为准刷新快照；其余两处只读快照并做越界防护。
+        private java.util.List<Track> queueSnapshot = new java.util.ArrayList<>();
         @Override public int getCount() {
             PlayerService s = PlayerService.get();
-            return s == null ? 0 : s.getQueue().size();
+            queueSnapshot = s == null ? new java.util.ArrayList<Track>() : s.getQueue();
+            return queueSnapshot.size();
         }
         @Override public Object getItem(int p) {
-            PlayerService s = PlayerService.get();
-            return s == null ? null : s.getQueue().get(p);
+            return (p < 0 || p >= queueSnapshot.size()) ? null : queueSnapshot.get(p);
         }
         @Override public long getItemId(int p) { return p; }
         @Override public View getView(int p, View cv, ViewGroup parent) {
@@ -747,9 +751,18 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
             } else {
                 h = (QueueVH) cv.getTag();
             }
+            if (p < 0 || p >= queueSnapshot.size()) return cv;
+            Track t = queueSnapshot.get(p);
+            if (t == null) {
+                // 队列允许 null 元素：占位行只清内容，不崩
+                h.cover.setImageDrawable(null);
+                h.title.setText("");
+                h.sub.setText("");
+                cv.setBackgroundResource(0);
+                return cv;
+            }
             PlayerService s = PlayerService.get();
             if (s == null) return cv;
-            Track t = s.getQueue().get(p);
             ImgLoader.load(h.cover, t.cover);
             h.title.setText(t.title);
             if (p == s.getIndex()) ThemeUtil.gradientText(h.title);

@@ -61,7 +61,9 @@ public class PlayerService extends Service {
     private int statPendingSec;
     private final List<Track> queue = new ArrayList<>();
     private int index = -1;
-    private boolean queueDirty = true;
+    // 与 queue 同锁读写（persistState/playQueue 内）；BiliApi 回调线程也会置位，
+    // volatile 保证该线程的写对 persistState 可见
+    private volatile boolean queueDirty = true;
     private volatile int queueEpoch;
     private static final java.util.concurrent.ExecutorService QUEUE_IO =
             java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -350,7 +352,12 @@ public class PlayerService extends Service {
     /** BiliApi 实例：协作通道的收藏列表要用登录态。 */
     public BiliApi getApi() { return api; }
     public int getIndex() { return index; }
-    public Track current() { return index >= 0 && index < queue.size() ? queue.get(index) : null; }
+    public Track current() {
+        // check-then-act 必须同锁：队列在重建之间缩水时，先判 size 再 get 会 IndexOutOfBoundsException
+        synchronized (queue) {
+            return index >= 0 && index < queue.size() ? queue.get(index) : null;
+        }
+    }
     public boolean isPlaying() { return playing; }
     /** 陈旧报错判据（MediaPlayer 不给错误标注世代，只能用健康证据等效隔离）：
      *  仅当四条同时成立才认定为上一世代的延迟报错——
@@ -530,29 +537,35 @@ public class PlayerService extends Service {
         synchronized (queue) {
             queue.clear();
             queue.addAll(tracks);
+            queueDirty = true;
+            // 起始下标也在锁内算：锁外读 size 时队列可能正被另一路 playQueue 重建
+            index = Math.max(0, Math.min(start, queue.size() - 1));
         }
-        queueDirty = true;
-        index = Math.max(0, Math.min(start, queue.size() - 1));
         startTrack();
         // 整份队列被替换（不只是切歌），显式通知一次；fireTrack 也会通知，两处都留着更保险
         try { VivoMusicBrowserService.onQueueChanged(); } catch (Exception ignored) {}
     }
 
     private boolean sameQueue(List<Track> tracks) {
-        if (tracks.size() != queue.size()) return false;
-        for (int i = 0; i < tracks.size(); i++) {
-            // 队列元素可能为 null（分页侧 pageItems 已按 null 跳过），这里同样要防，
-            // 否则比较"是否同一队列"时会先崩在 .bvid 上
-            Track ta = tracks.get(i), tb = queue.get(i);
-            String a = ta == null ? null : ta.bvid, b = tb == null ? null : tb.bvid;
-            if (a == null ? b != null : !a.equals(b)) return false;
+        // 无锁遍历会在队列重建（clear+addAll）中途撞上缩水：size 对上后 get 越界
+        synchronized (queue) {
+            if (tracks.size() != queue.size()) return false;
+            for (int i = 0; i < tracks.size(); i++) {
+                // 队列元素可能为 null（分页侧 pageItems 已按 null 跳过），这里同样要防，
+                // 否则比较"是否同一队列"时会先崩在 .bvid 上
+                Track ta = tracks.get(i), tb = queue.get(i);
+                String a = ta == null ? null : ta.bvid, b = tb == null ? null : tb.bvid;
+                if (a == null ? b != null : !a.equals(b)) return false;
+            }
+            return true;
         }
-        return true;
     }
 
     public void playAt(int i) {
-        if (i < 0 || i >= queue.size()) return;
-        index = i;
+        synchronized (queue) {
+            if (i < 0 || i >= queue.size()) return;
+            index = i;
+        }
         startTrack();
     }
 
@@ -671,7 +684,7 @@ public class PlayerService extends Service {
                     t.cover = full.cover;
                     t.author = full.author;
                     t.durationSec = full.durationSec;
-                    queueDirty = true;
+                    synchronized (queue) { queueDirty = true; }
                     fireTrack(t);
                     history.add(t);
                     statPlay(t);
@@ -1093,18 +1106,29 @@ public class PlayerService extends Service {
     // ---------------- 状态持久化（防系统杀服务后队列丢失） ----------------
     private void persistState() {
         android.content.SharedPreferences prefs = getSharedPreferences("player_state", MODE_PRIVATE);
-        final int selected = index;
-        if (!queueDirty) {
+        // 脏位、序号与快照一次取完：锁外 new ArrayList<>(queue) 会在重建中途拷到半空队列，
+        // 也可能撞上 ConcurrentModificationException
+        final int selected;
+        final List<Track> snapshot;
+        final int epoch;
+        synchronized (queue) {
+            selected = index;
+            if (!queueDirty) {
+                snapshot = null;
+                epoch = queueEpoch;
+            } else {
+                queueDirty = false;
+                epoch = ++queueEpoch;
+                snapshot = new ArrayList<>(queue);
+            }
+        }
+        if (snapshot == null) {
             // 通过同一队列落盘，避免新的索引与旧收藏夹的 JSON 暂时配错。
-            int epoch = queueEpoch;
             QUEUE_IO.execute(() -> {
                 if (epoch == queueEpoch) prefs.edit().putInt("index", selected).apply();
             });
             return;
         }
-        queueDirty = false;
-        int epoch = ++queueEpoch;
-        List<Track> snapshot = new ArrayList<>(queue);
         QUEUE_IO.execute(() -> {
             try {
                 if (epoch != queueEpoch) return;
@@ -1158,10 +1182,15 @@ public class PlayerService extends Service {
                 if (!t.bvid.isEmpty()) restored.add(t);
             }
             if (!restored.isEmpty()) {
-                // 与 getQueue() 共用 queue 锁，避免 Binder 线程拷贝到"只加了一半"的队列
-                synchronized (queue) { queue.addAll(restored); }
-                index = Math.max(0, Math.min(ps.getInt("index", 0), queue.size() - 1));
-                prepared = false;
+                // 与 getQueue() 共用 queue 锁，避免 Binder 线程拷贝到"只加了一半"的队列；
+                // 为空判断与下标计算也在锁内，防止两路恢复同时通过入口检查后重复追加
+                synchronized (queue) {
+                    if (queue.isEmpty()) {
+                        queue.addAll(restored);
+                        index = Math.max(0, Math.min(ps.getInt("index", 0), queue.size() - 1));
+                        prepared = false;
+                    }
+                }
             }
         } catch (Exception ignored) {}
     }

@@ -18,25 +18,25 @@
 
 Android 8 模拟器检查发现原有 `bg_ambient` 在重应用渐变主题色时，框架重读的属性集合缺少非主题属性的径向半径，导致页面加载崩溃。
 基础资源把渐变类型与半径一并纳入主题属性，保留自适应的百分比环境光；API 33+ 保留原资源。
-根因可对照 [Android 8 GradientDrawable 源码的 applyThemeChildElements / updateGradientDrawableGradient](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-8.0.0_r1/graphics/java/android/graphics/drawable/GradientDrawable.java)。
+根因可对照 [Android 8 GradientDrawable 源码的 applyThemeChildElements / updateGradientDrawableGradient](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-8.1.0_r1/graphics/java/android/graphics/drawable/GradientDrawable.java)。
 
 ## 检查
 
-GitHub Actions 的 `Android build and glass checks` 工作流执行资源编译、Java 编译、DEX 和 APK 打包，并在 Android 8.0 / Android 13 模拟器运行无第三方依赖的 instrumentation：
+GitHub Actions 的 `Android build and glass checks` 工作流执行资源编译、Java 编译、DEX 和 APK 打包，并在 Android 8.1 / Android 13 模拟器运行无第三方依赖的 instrumentation：
 
 - 验证隐藏控件不会被采样显现，异常后采样状态正常恢复。
 - Android 13 上实际编译 AGSL，验证换底衬、释放与软件绘制回退。
 - 打开真实主题页，保存「液态玻璃」和 Material You 截图供视觉检查。
 
-本地具备 JDK 17、SDK 34 与已启动的模拟器后可运行：
+本地具备 JDK 17、SDK（build-tools 37.0.0、平台 android-36）与已启动的模拟器后可运行：
 
 ```bash
 export ANDROID_SDK=/path/to/android-sdk
-export BT_VER=34.0.0 PLAT_VER=34
+export BT_VER=37.0.0 PLAT_VER=36
 bash build.sh 1 1.53.0-dev
 bash tools/test-android.sh
 ```
 
-检查产物位于 Actions 的 `android-26-checks` / `android-33-checks` 附件。
+检查产物位于 Actions 的 `android-27-checks` / `android-33-checks` 附件。
 开发包使用临时调试签名，不能覆盖已发布的正式签名安装包；本轮源码更新不发布 APK Release。
 实际手机的 GPU、字体缩放、长列表滚动和播放时表现仍需真机确认，模拟器检查不代表真机帧率结论。
