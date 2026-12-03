@@ -13,7 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
-/** 全 App 统一弹窗：自绘深色圆角卡（bg_dialog），不许再用系统灰底弹窗（用户明令：不要大灰块） */
+/** 全 App 统一弹窗：按材质自绘卡片（bg_dialog），不许再用系统灰底弹窗（用户明令：不要大灰块） */
 public class UiDialog {
 
     public interface Pick { void onPick(int idx); }
@@ -40,7 +40,7 @@ public class UiDialog {
     private static TextView titleView(Activity a, String t) {
         TextView tv = new TextView(a);
         tv.setText(t);
-        tv.setTextColor(Color.WHITE);
+        tv.setTextColor(ThemeUtil.color(a, R.attr.gTextPri));
         tv.setTextSize(16.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         return tv;
@@ -74,7 +74,7 @@ public class UiDialog {
             final int idx = i;
             TextView row = new TextView(a);
             row.setText(items[i]);
-            row.setTextColor(0xFFF2F2F7);
+            row.setTextColor(ThemeUtil.color(a, R.attr.gTextPri));
             row.setTextSize(15.5f);
             row.setPadding(dp(a, 2), dp(a, 13), dp(a, 2), dp(a, 13));
             row.setOnClickListener(v -> {
@@ -93,7 +93,7 @@ public class UiDialog {
         if (msg != null && !msg.isEmpty()) {
             TextView m = new TextView(a);
             m.setText(msg);
-            m.setTextColor(0xFFC9C9D4);
+            m.setTextColor(ThemeUtil.color(a, R.attr.gTextSec));
             m.setTextSize(14f);
             m.setLineSpacing(0, 1.25f);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -107,7 +107,7 @@ public class UiDialog {
         rlp.topMargin = dp(a, 18);
         ll.addView(row, rlp);
         final AlertDialog[] holder = new AlertDialog[1];
-        TextView cancel = btn(a, "取消", 0xFFC9C9D4);
+        TextView cancel = btn(a, "取消", ThemeUtil.color(a, R.attr.gTextSec));
         cancel.setOnClickListener(v -> { if (holder[0] != null) holder[0].dismiss(); });
         row.addView(cancel);
         TextView okb = btn(a, okText, accent(a));
@@ -167,7 +167,7 @@ public class UiDialog {
         ll.addView(titleView(a, title));
         TextView m = new TextView(a);
         m.setText(message);
-        m.setTextColor(0xFFC9C9D4);
+        m.setTextColor(ThemeUtil.color(a, R.attr.gTextSec));
         m.setTextSize(14f);
         m.setLineSpacing(0, 1.25f);
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
@@ -177,7 +177,7 @@ public class UiDialog {
         ProgressBar bar = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(100);
         bar.setProgressTintList(ColorStateList.valueOf(accent(a)));
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33FFFFFF));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(ThemeUtil.color(a, R.attr.gTrack)));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
         blp.topMargin = dp(a, 14);
         ll.addView(bar, blp);
@@ -189,7 +189,7 @@ public class UiDialog {
         rlp.topMargin = dp(a, 12);
         ll.addView(row, rlp);
         final AlertDialog[] holder = new AlertDialog[1];
-        TextView cancel = btn(a, "取消", 0xFFC9C9D4);
+        TextView cancel = btn(a, "取消", ThemeUtil.color(a, R.attr.gTextSec));
         cancel.setOnClickListener(v -> {
             p.cancelled = true;
             if (holder[0] != null) holder[0].dismiss();

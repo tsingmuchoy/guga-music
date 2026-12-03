@@ -54,30 +54,28 @@ public class LyricsOrderActivity extends Activity {
             name.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             row.addView(name);
 
-            TextView up = new TextView(this);
-            up.setText("↑");
-            up.setTextSize(17);
-            up.setPadding((int) (10 * density), (int) (4 * density), (int) (10 * density), (int) (4 * density));
-            up.setTextColor(ThemeUtil.color(this, idx > 0 ? R.attr.gAccent : R.attr.gTextSec));
+            android.widget.ImageView up = IconUtil.image(this, R.drawable.ic_arrow_up,
+                    idx > 0 ? R.attr.gAccent : R.attr.gTextSec, 44);
+            up.setContentDescription(getString(R.string.icon_move_up, Lyrics.srcName(key)));
             up.setOnClickListener(v -> {
                 if (idx <= 0) return;
                 java.util.Collections.swap(order, idx, idx - 1);
                 Lyrics.setSourceOrder(this, order);
                 buildLyricOrderRows();
             });
+            up.setEnabled(idx > 0);
             row.addView(up);
 
-            TextView down = new TextView(this);
-            down.setText("↓");
-            down.setTextSize(17);
-            down.setPadding((int) (10 * density), (int) (4 * density), (int) (6 * density), (int) (4 * density));
-            down.setTextColor(ThemeUtil.color(this, idx < order.size() - 1 ? R.attr.gAccent : R.attr.gTextSec));
+            android.widget.ImageView down = IconUtil.image(this, R.drawable.ic_arrow_down,
+                    idx < order.size() - 1 ? R.attr.gAccent : R.attr.gTextSec, 44);
+            down.setContentDescription(getString(R.string.icon_move_down, Lyrics.srcName(key)));
             down.setOnClickListener(v -> {
                 if (idx >= order.size() - 1) return;
                 java.util.Collections.swap(order, idx, idx + 1);
                 Lyrics.setSourceOrder(this, order);
                 buildLyricOrderRows();
             });
+            down.setEnabled(idx < order.size() - 1);
             row.addView(down);
 
             box.addView(row);

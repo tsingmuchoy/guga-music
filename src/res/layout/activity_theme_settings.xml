@@ -18,7 +18,10 @@
             android:layout_height="wrap_content"
             android:minHeight="48dp"
             android:gravity="center_vertical"
-            android:text="← 主题配色"
+            android:drawableStart="@drawable/ic_back"
+            android:drawableTint="?attr/gTextPri"
+            android:drawablePadding="4dp"
+            android:text="主题配色"
             android:textColor="?attr/gTextPri"
             android:textSize="20sp"
             android:textStyle="bold" />
@@ -28,7 +31,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:layout_marginBottom="8dp"
-            android:text="选一种颜色，让音乐有自己的光。"
+            android:text="在通透折光、纸面、复古机匣与纯黑之间，选一种你喜欢的界面。"
             android:textColor="?attr/gTextSec"
             android:textSize="14sp" />
 

@@ -12,14 +12,16 @@
         android:orientation="horizontal"
         android:padding="14dp">
 
-        <TextView
+        <ImageButton
             android:id="@+id/btnBack"
             android:layout_width="44dp"
             android:layout_height="44dp"
-            android:gravity="center"
-            android:text="‹"
-            android:textColor="?attr/gTextPri"
-            android:textSize="26sp" />
+            android:src="@drawable/ic_back"
+            android:tint="?attr/gTextPri"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:padding="0dp"
+            android:scaleType="center"
+            android:contentDescription="@string/icon_back" />
 
         <TextView
             android:id="@+id/tvListName"
@@ -38,7 +40,10 @@
             android:layout_height="44dp"
             android:gravity="center"
             android:paddingLeft="8dp"
-            android:text="▶ 全部播放"
+            android:drawableStart="@drawable/ic_play"
+            android:drawableTint="?attr/gAccent"
+            android:drawablePadding="4dp"
+            android:text="全部播放"
             android:textColor="?attr/gAccent"
             android:textSize="14sp"
             android:textStyle="bold" />

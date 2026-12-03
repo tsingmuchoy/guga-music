@@ -102,7 +102,10 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:paddingLeft="12dp"
-                android:text="⇩ 导入"
+                android:drawableStart="@drawable/ic_import"
+                android:drawableTint="?attr/gAccent"
+                android:drawablePadding="4dp"
+                android:text="导入"
                 android:textColor="?attr/gAccent"
                 android:textSize="13sp"
                 android:textStyle="bold"
@@ -114,7 +117,10 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:gravity="right"
-                android:text="＋ 新建"
+                android:drawableEnd="@drawable/ic_plus"
+                android:drawableTint="?attr/gAccent"
+                android:drawablePadding="4dp"
+                android:text="新建"
                 android:textColor="?attr/gAccent"
                 android:textSize="13sp"
                 android:textStyle="bold"
@@ -172,7 +178,7 @@
                 android:layout_marginLeft="16dp"
                 android:layout_marginTop="6dp"
                 android:layout_marginRight="16dp"
-                android:background="#33FFFFFF" />
+                android:background="?attr/gTrack" />
 
             <TextView
                 android:layout_width="wrap_content"

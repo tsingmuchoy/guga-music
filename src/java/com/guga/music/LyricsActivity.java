@@ -178,7 +178,7 @@ public class LyricsActivity extends Activity {
         root.setPadding((int) (22 * dp), (int) (20 * dp), (int) (22 * dp), (int) (16 * dp));
         TextView title = new TextView(this);
         title.setText("调整歌词行为");
-        title.setTextColor(android.graphics.Color.WHITE);
+        title.setTextColor(ThemeUtil.color(this, R.attr.gTextPri));
         title.setTextSize(16.5f);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         root.addView(title);
@@ -221,7 +221,7 @@ public class LyricsActivity extends Activity {
         root.addView(val, vlp);
         TextView hint = new TextView(this);
         hint.setText("向右滑动歌词快进 · 向左滑动歌词延后；拖动即时生效");
-        hint.setTextColor(0xFFC9C9D4);
+        hint.setTextColor(ThemeUtil.color(this, R.attr.gTextSec));
         hint.setTextSize(12);
         hint.setGravity(android.view.Gravity.CENTER);
         root.addView(hint);
@@ -270,7 +270,7 @@ public class LyricsActivity extends Activity {
         final android.app.AlertDialog[] holder = new android.app.AlertDialog[1];
         TextView reset = new TextView(this);
         reset.setText("重置");
-        reset.setTextColor(0xFFC9C9D4);
+        reset.setTextColor(ThemeUtil.color(this, R.attr.gTextSec));
         reset.setTextSize(15);
         reset.setPadding((int) (6 * dp), (int) (6 * dp), (int) (6 * dp), (int) (6 * dp));
         reset.setOnClickListener(v -> {

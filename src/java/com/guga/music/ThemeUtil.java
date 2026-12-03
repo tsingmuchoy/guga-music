@@ -11,43 +11,60 @@ import android.widget.TextView;
 
 public class ThemeUtil {
 
-    public static class Def {
-        public final String id, name;
+    public enum Material {
+        GLASS, SOFT, PAPER, DECK, INK
+    }
+
+    public static final class Def {
+        public final String id, name, detail;
         public final int styleRes, bg, surface, accent;
-        public final int[] grad; // 主题渐变色带（强调色 UI 的实际渲染：填充与文字都走它，不再是纯色）
-        Def(String id, String name, int styleRes, int bg, int surface, int accent, int[] grad) {
-            this.id = id; this.name = name; this.styleRes = styleRes;
+        public final int[] grad;
+        public final Material material;
+
+        Def(String id, String name, String detail, Material material, int styleRes,
+            int bg, int surface, int accent, int... grad) {
+            this.id = id; this.name = name; this.detail = detail; this.material = material;
+            this.styleRes = styleRes;
             this.bg = bg; this.surface = surface; this.accent = accent;
-            this.grad = grad;
+            // 纯色主题保留两个相同端点，继续复用强调色的渐变绘制管线。
+            this.grad = grad.length == 0 ? new int[]{accent, accent} : grad;
         }
+
+        public boolean usesRefraction() { return material == Material.GLASS; }
+        public boolean isLight() { return material == Material.PAPER; }
     }
 
     public static final Def[] DEFS = {
-            new Def("pink", "哔哩粉", R.style.ThemePink, 0xFF171218, 0xFF2A2029, 0xFFFB7299,
-                    new int[]{0xFFFB7299, 0xFF56B6F7}),
-            new Def("sky", "天空蓝", R.style.ThemeSky, 0xFF0E1520, 0xFF1B2839, 0xFF56B6F7,
-                    new int[]{0xFF56B6F7, 0xFF3ECF8E}),
-            new Def("mint", "薄荷绿", R.style.ThemeMint, 0xFF0D1712, 0xFF192920, 0xFF4CC38A,
-                    new int[]{0xFF4CC38A, 0xFF4CC3FF}),
-            new Def("grape", "紫电葡萄", R.style.ThemeGrape, 0xFF150A24, 0xFF2A1845, 0xFFB26BFF,
-                    new int[]{0xFFB26BFF, 0xFFFF4FD8}),
-            new Def("aurora", "极光穹顶", R.style.ThemeAurora, 0xFF060D1F, 0xFF111F3E, 0xFF3DFFA2,
-                    new int[]{0xFF3DFFA2, 0xFF3FA9FF, 0xFF7A5CFF}),
-            new Def("matcha", "抹茶玄米", R.style.ThemeMatcha, 0xFF10160B, 0xFF202D14, 0xFFB5E048,
-                    new int[]{0xFFB5E048, 0xFF4CC38A}),
-            new Def("rainbow", "彩虹桥", R.style.ThemeRainbow, 0xFF101421, 0xFF202A40, 0xFFBDEBFF,
-                    new int[]{0xFFFF8F9E, 0xFFFFB07B, 0xFFFFE29A, 0xFF8BE3BC,
-                            0xFF7ADCEB, 0xFF8FAEFF, 0xFFC4A0F4}),
-            new Def("material", "Material You", R.style.ThemeMaterial, 0xFF0D0D12, 0xFF1E1E26, 0xFFA8B6FF,
-                    new int[]{0xFFA8B6FF, 0xFFD3BFFF}),
-            new Def("glass", "液态玻璃", R.style.ThemeGlass, 0xFF0A0E16, 0xFF182238, 0xFF7DD3FC,
-                    new int[]{0xFF67E8F9, 0xFFA78BFA}),
+            new Def("pink", "哔哩粉", "粉蓝环境光 · 通透折光", Material.GLASS,
+                    R.style.ThemePink, 0xFF171218, 0xFF2A2029, 0xFFFB7299, 0xFFFB7299, 0xFF56B6F7),
+            new Def("matcha", "抹茶玄米", "青绿与暖米色 · 通透折光", Material.GLASS,
+                    R.style.ThemeMatcha, 0xFF10160B, 0xFF202D14, 0xFFB5E048, 0xFFB5E048, 0xFF4CC38A),
+            new Def("rainbow", "彩虹桥", "七色渐变 · 通透折光", Material.GLASS,
+                    R.style.ThemeRainbow, 0xFF101421, 0xFF202A40, 0xFFBDEBFF,
+                    0xFFFF8F9E, 0xFFFFB07B, 0xFFFFE29A, 0xFF8BE3BC,
+                    0xFF7ADCEB, 0xFF8FAEFF, 0xFFC4A0F4),
+            new Def("glass", "液态玻璃", "冰蓝紫光 · 通透折光", Material.GLASS,
+                    R.style.ThemeGlass, 0xFF0A0E16, 0xFF182238, 0xFF7DD3FC, 0xFF67E8F9, 0xFFA78BFA),
+            new Def("material", "Material You", "柔和实色 · 大圆角", Material.SOFT,
+                    R.style.ThemeMaterial, 0xFF0D0D12, 0xFF1E1E26, 0xFFA8B6FF, 0xFFA8B6FF, 0xFFD3BFFF),
+            new Def("paper", "暖纸唱片", "暖白纸底 · 细墨线 · 小圆角", Material.PAPER,
+                    R.style.ThemePaper, 0xFFF2E9D7, 0xFFFFF9ED, 0xFF8B382E),
+            new Def("deck", "琥珀机匣", "复古音响 · 金属面板 · 深边框", Material.DECK,
+                    R.style.ThemeDeck, 0xFF1B140F, 0xFF37291E, 0xFFF5BE75, 0xFFF8CF91, 0xFFEBA460),
+            new Def("ink", "墨黑极简", "纯黑底 · 直角面板 · 无高光", Material.INK,
+                    R.style.ThemeInk, 0xFF000000, 0xFF151515, 0xFFE1E1E1),
     };
 
-    /** 已下线主题（琥珀夜/瓷白）的存量设置一律回退到默认哔哩粉 */
-    private static boolean valid(String id) {
-        for (Def d : DEFS) if (d.id.equals(id)) return true;
-        return false;
+    private static Def find(String id) {
+        for (Def d : DEFS) if (d.id.equals(id)) return d;
+        return DEFS[0];
+    }
+
+    /** 合并旧主题时保留最接近的设计；不改动其它偏好。 */
+    private static String normalizeId(String id) {
+        if ("sky".equals(id) || "aurora".equals(id) || "grape".equals(id)) return "glass";
+        if ("mint".equals(id)) return "matcha";
+        return find(id).id;
     }
 
     private static SharedPreferences prefs(Context c) {
@@ -55,29 +72,17 @@ public class ThemeUtil {
     }
 
     public static String currentId(Context c) {
-        String id = prefs(c).getString("theme_id", "pink");
-        return valid(id) ? id : "pink";
+        return normalizeId(prefs(c).getString("theme_id", "pink"));
     }
 
-    public static Def current(Context c) {
-        String id = currentId(c);
-        for (Def d : DEFS) if (d.id.equals(id)) return d;
-        return DEFS[0];
-    }
+    public static Def current(Context c) { return find(currentId(c)); }
 
-    /** 实际生效的主题 id = 所选主题（瓷白下线后不再有日间浅色主题，跟随系统一并收口） */
-    public static String effectiveId(Context c) {
-        return currentId(c);
-    }
+    public static String effectiveId(Context c) { return currentId(c); }
 
-    public static Def effective(Context c) {
-        String id = effectiveId(c);
-        for (Def d : DEFS) if (d.id.equals(id)) return d;
-        return DEFS[0];
-    }
+    public static Def effective(Context c) { return current(c); }
 
     public static void setTheme(Context c, String id) {
-        prefs(c).edit().putString("theme_id", id).putBoolean("theme_dirty", true).apply();
+        prefs(c).edit().putString("theme_id", normalizeId(id)).putBoolean("theme_dirty", true).apply();
     }
 
     public static boolean consumeDirty(Context c) {
@@ -93,8 +98,12 @@ public class ThemeUtil {
 
     /** 在 setContentView 之前调用 */
     public static void apply(Activity a) {
-        Def def = effective(a);
-        prefs(a).edit().putString("applied_id", def.id).apply();
+        SharedPreferences p = prefs(a);
+        String saved = p.getString("theme_id", "pink");
+        Def def = find(normalizeId(saved));
+        SharedPreferences.Editor editor = p.edit().putString("applied_id", def.id);
+        if (!def.id.equals(saved)) editor.putString("theme_id", def.id);
+        editor.apply();
         a.setTheme(def.styleRes);
     }
 
@@ -134,23 +143,10 @@ public class ThemeUtil {
     }
 
     /** 渐变图标：把矢量图标的形状填成主题渐变（播放/暂停键用，保持字形本身着色、无底圆） */
-    public static android.graphics.drawable.Drawable gradientIcon(android.content.Context c, int resId, int sizeDp) {
-        int px = (int) (sizeDp * c.getResources().getDisplayMetrics().density);
-        android.graphics.drawable.Drawable icon = c.getDrawable(resId);
-        android.graphics.Bitmap shape = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888);
-        android.graphics.Canvas sc = new android.graphics.Canvas(shape);
-        icon.setTint(0xFFFFFFFF);
-        icon.setBounds(0, 0, px, px);
-        icon.draw(sc);
-        android.graphics.Bitmap out = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888);
-        android.graphics.Canvas oc = new android.graphics.Canvas(out);
-        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        p.setShader(new LinearGradient(0, 0, px, px, effective(c).grad, null, Shader.TileMode.CLAMP));
-        oc.drawRect(0, 0, px, px, p);
-        p.setShader(null);
-        p.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN));
-        oc.drawBitmap(shape, 0, 0, p);
-        return new android.graphics.drawable.BitmapDrawable(c.getResources(), out);
+    public static android.graphics.drawable.Drawable gradientIcon(Context c, int resId, int sizeDp) {
+        int size = Math.round(sizeDp * c.getResources().getDisplayMetrics().density);
+        android.graphics.drawable.Drawable vector = c.getDrawable(resId).mutate();
+        return new GradientVectorDrawable(vector, size, effective(c).grad);
     }
 
     /** 还原纯色文字（列表复用时给非当前项用） */
@@ -158,6 +154,14 @@ public class ThemeUtil {
         if (tv == null) return;
         tv.getPaint().setShader(null);
         tv.setTextColor(color);
+    }
+
+    /** 解析预览和静态形状所用的主题尺寸，并转回 dp。 */
+    public static float dimension(Context c, int attr) {
+        TypedValue value = new TypedValue();
+        if (!c.getTheme().resolveAttribute(attr, value, true)) return 0f;
+        android.util.DisplayMetrics metrics = c.getResources().getDisplayMetrics();
+        return TypedValue.complexToDimension(value.data, metrics) / metrics.density;
     }
 
     public static int color(Context c, int attr) {

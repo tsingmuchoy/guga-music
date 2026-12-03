@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Apollo</string>
+    <string name="icon_back">返回</string>
+    <string name="icon_move_up">上移 %1$s</string>
+    <string name="icon_move_down">下移 %1$s</string>
 </resources>

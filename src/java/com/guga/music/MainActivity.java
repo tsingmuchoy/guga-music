@@ -120,13 +120,13 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         pageBar.setGravity(android.view.Gravity.CENTER);
         float fden = getResources().getDisplayMetrics().density;
         pageBar.setPadding(0, (int) (12 * fden), 0, (int) (16 * fden));
-        btnPagePrev = pageBtn("◀ 上一页");
+        btnPagePrev = pageBtn("上一页", true);
         btnPagePrev.setOnClickListener(v -> { Haptics.tick(this); if (tab == 1 && favShowingTracks) gotoFavPage(favPage - 1); else gotoSearchPage(searchPage - 1); });
         tvPageInfo = new TextView(this);
         tvPageInfo.setTextSize(12);
         tvPageInfo.setTextColor(ThemeUtil.color(this, R.attr.gTextFaint));
         tvPageInfo.setPadding((int) (16 * fden), 0, (int) (16 * fden), 0);
-        btnPageNext = pageBtn("下一页 ▶");
+        btnPageNext = pageBtn("下一页", false);
         btnPageNext.setOnClickListener(v -> { Haptics.tick(this); if (tab == 1 && favShowingTracks) gotoFavPage(favPage + 1); else gotoSearchPage(searchPage + 1); });
         pageBar.addView(btnPagePrev);
         pageBar.addView(tvPageInfo);
@@ -598,9 +598,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     }
 
     /** 分页条按钮：主题强调色，禁用时变淡 */
-    private TextView pageBtn(String t) {
+    private TextView pageBtn(String t, boolean previous) {
         TextView b = new TextView(this);
-        b.setText(t);
+        IconUtil.inline(b, t, previous ? R.drawable.ic_chevron_start : R.drawable.ic_chevron_end, 16, !previous);
         b.setTextSize(13);
         b.setTypeface(null, android.graphics.Typeface.BOLD);
         float d = getResources().getDisplayMetrics().density;
@@ -772,6 +772,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private void buildStatsHeader() {
         statsHeaderView = findViewById(R.id.llStatsPane);
         setupSplitDrag();
+        IconUtil.inline(statsHeaderView.findViewById(R.id.btnStatExport), R.drawable.ic_export, 16);
+        IconUtil.inline(statsHeaderView.findViewById(R.id.btnStatImport), R.drawable.ic_import, 16);
+        IconUtil.inline(statsHeaderView.findViewById(R.id.btnStatClear), R.drawable.ic_trash, 16);
         statsHeaderView.findViewById(R.id.btnStatExport).setOnClickListener(v -> { Haptics.tick(this); exportStats(); });
         statsHeaderView.findViewById(R.id.btnStatImport).setOnClickListener(v -> { Haptics.tick(this); importStats(); });
         statsHeaderView.findViewById(R.id.btnStatClear).setOnClickListener(v -> { Haptics.tick(this); confirmClearStats(); });
@@ -1262,7 +1265,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         localLists.addAll(localDb.playlists());
         lvMain.setAdapter(localAdapter);
         localAdapter.notifyDataSetChanged();
-        hint(localLists.isEmpty() ? "还没有本地歌单 🎵\n点右上角「＋ 新建」建一个，或「⇩ 导入」把其他软件的歌单搬进来\n或长按任意歌曲加入歌单" : null);
+        hint(localLists.isEmpty() ? "还没有本地歌单 🎵\n点右上角「新建」建一个，或「导入」把其他软件的歌单搬进来\n或长按任意歌曲加入歌单" : null);
     }
 
     /** 收藏夹内容页退回列表：右滑与系统返回键共用同一条路 */

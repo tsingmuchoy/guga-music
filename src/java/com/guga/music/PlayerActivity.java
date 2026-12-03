@@ -59,12 +59,18 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         GlassTheme.bindActivity(this);
         ivCover = findViewById(R.id.ivCover);
         ImageView ivBackdrop = findViewById(R.id.ivBackdrop);
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
-            ivBackdrop.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
-                    45f, 45f, android.graphics.Shader.TileMode.CLAMP));
+        ThemeUtil.Material material = ThemeUtil.effective(this).material;
+        // 纸面/墨色不以专辑图为底衬；封面依然显示在唱片上。
+        if (material == ThemeUtil.Material.PAPER || material == ThemeUtil.Material.INK) {
+            ivBackdrop.setVisibility(View.GONE);
+        } else {
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                ivBackdrop.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
+                        45f, 45f, android.graphics.Shader.TileMode.CLAMP));
+            }
+            ivBackdrop.setAlpha(material == ThemeUtil.Material.DECK ? 0.18f : 0.85f);
+            backdropView = ivBackdrop;
         }
-        ivBackdrop.setAlpha(0.85f);
-        backdropView = ivBackdrop;
         tvTitle = findViewById(R.id.tvTitle);
         tvAuthor = findViewById(R.id.tvAuthor);
         tvPos = findViewById(R.id.tvPos);
@@ -319,6 +325,9 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
     /** 毛玻璃面板底：把面板背后的画面抓下来降采样重模糊当底，再压一层主题底色保住文字可读性。
      *  纯透明会透出歌词糊成一团、纯实色又没玻璃味（用户两次反馈的折中点）；抓图只在面板落位/切歌时做，成本可忽略 */
     private void refreshSheetBlur() {
+        ThemeUtil.Material material = ThemeUtil.effective(this).material;
+        if (material == ThemeUtil.Material.PAPER || material == ThemeUtil.Material.DECK
+                || material == ThemeUtil.Material.INK) return; // 保留实体队列面板的主题形状
         try {
             if (llQueueSheet == null || !llQueueSheet.isAttachedToWindow()) return;
             android.view.View root = (android.view.View) llQueueSheet.getParent();
@@ -441,7 +450,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         sb.setThumbTintList(null);
         int barH = (int) (4 * den);
         android.graphics.drawable.GradientDrawable track = new android.graphics.drawable.GradientDrawable();
-        track.setColor(0x33FFFFFF);
+        track.setColor(ThemeUtil.color(this, R.attr.gTrack));
         track.setCornerRadius(2 * den);
         track.setSize(-1, barH);
         android.graphics.drawable.GradientDrawable fill = new android.graphics.drawable.GradientDrawable(
@@ -536,7 +545,11 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
 
     private void refreshMode() {
         PlayerService s = PlayerService.get();
-        btnMode.setText(s == null ? "顺序" : modeName(s.getMode()).replace("播放", ""));
+        int mode = s == null ? PlayerService.MODE_SEQ : s.getMode();
+        btnMode.setText(modeName(mode).replace("播放", ""));
+        int icon = mode == PlayerService.MODE_LOOP ? R.drawable.ic_repeat_one
+                : mode == PlayerService.MODE_SHUFFLE ? R.drawable.ic_shuffle : R.drawable.ic_sequence;
+        IconUtil.above(btnMode, icon, R.attr.gAccent, 2);
         ThemeUtil.gradientText(btnMode);
     }
 

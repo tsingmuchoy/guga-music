@@ -10,7 +10,10 @@
         android:id="@+id/btnBack"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="← 播放诊断"
+        android:drawableStart="@drawable/ic_back"
+        android:drawableTint="?attr/gTextPri"
+        android:drawablePadding="4dp"
+        android:text="播放诊断"
         android:textColor="?attr/gTextPri"
         android:textSize="20sp"
         android:textStyle="bold" />

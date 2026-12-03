@@ -11,16 +11,14 @@ import android.view.ViewGroup;
  * 遍历视图树，把所有 GlassLensHost 视图的透镜一次性打开，
  * 底衬来源统一为布局根视图。
  *
- * 门控与 v1.45.0 的底栏一致，只是范围从单个 glass 主题扩到全部模拟玻璃主题：
- * 全部主题共用同一套玻璃属性（只换色板），因此除扁平实色设计的 Material You 外，
- * 其余 8 套在 API 33+ 下都启用真透镜；Material You 保持扁平、透镜零成本。
+ * 仅折光材质在 API 33+ 启用真透镜，实体材质使用自己的静态形状和表面。
  * 切主题时 Activity 重建，旧引擎随 onDetachedFromWindow 释放。
  */
 public class GlassTheme {
 
-    /** 透镜是否应启用（主题 + 系统版本双门控；扁平 Material You 除外） */
+    /** 透镜是否应启用（材质 + 系统版本双门控） */
     public static boolean isLensActive(Context ctx) {
-        return !ThemeUtil.currentId(ctx).equals("material")
+        return ThemeUtil.effective(ctx).usesRefraction()
                 && Build.VERSION.SDK_INT >= 33;
     }
 

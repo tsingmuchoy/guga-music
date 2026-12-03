@@ -61,19 +61,17 @@ public class ThemeSettingsActivity extends Activity {
             name.setTypeface(null, android.graphics.Typeface.BOLD);
             labels.addView(name);
             TextView detail = new TextView(this);
-            detail.setText(d.id.equals("material") ? "纯色表面 · 简洁轻盈"
-                    : d.id.equals("rainbow") ? "七色渐变 · 通透折光" : "通透表面 · 柔和折光");
+            detail.setText(d.detail);
             detail.setTextSize(12);
             detail.setTextColor(ThemeUtil.color(this, R.attr.gTextSec));
             detail.setPadding(0, (int) (4 * getResources().getDisplayMetrics().density), 0, 0);
             labels.addView(detail);
             row.addView(labels);
 
+            row.setSelected(d.id.equals(cur));
             if (d.id.equals(cur)) {
-                TextView check = new TextView(this);
-                check.setText("✓");
-                check.setTextSize(13);
-                check.setTextColor(ThemeUtil.color(this, R.attr.gAccent));
+                android.widget.ImageView check = IconUtil.image(this, R.drawable.ic_check, R.attr.gAccent, 18);
+                check.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 row.addView(check);
             }
 

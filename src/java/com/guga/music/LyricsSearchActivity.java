@@ -66,6 +66,7 @@ public class LyricsSearchActivity extends Activity {
         if (bvid == null) { finish(); return; }
 
         findViewById(R.id.btnBackSearch).setOnClickListener(v -> finish());
+        IconUtil.inline(findViewById(R.id.btnDoSearch), R.drawable.ic_tab_search, 18);
         ((TextView) findViewById(R.id.tvLyrCur)).setText("当前视频：" + (videoTitle == null ? bvid : videoTitle));
         etName = findViewById(R.id.etSongName);
         etArtist = findViewById(R.id.etArtist);
