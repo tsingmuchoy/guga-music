@@ -60,15 +60,19 @@ public class GlassLensDelegate {
         if (enable && Build.VERSION.SDK_INT >= 33 && backdrop != null && backdrop != host) {
             if (on && backdropSource == backdrop) return; // 幂等：重复绑定不再重建
             float d = host.getResources().getDisplayMetrics().density;
+            // Liquid Glass 变体（Apple HIG：regular / clear）。default 0=regular：
+            // 模糊更足、底衬更暗，保证文字与控件可读；1=clear：底衬更透、折射与高光更强，
+            // 只应在盖着封面/视频这类视觉丰富内容时使用。
+            boolean clear = ThemeUtil.intAttr(host.getContext(), R.attr.gGlassMode, 0) == 1;
             LiquidGlassLens l = new LiquidGlassLens(
                     cornerDp * d, // 圆角（着色器内还会钳制到半高以内，药丸芯片自动成全圆角）
                     8f * d,       // 斜面厚度
-                    4f * d,       // 折射量：边缘保留弯折，减少文字重影
+                    (clear ? 5.5f : 4f) * d,  // 折射量：clear 更强，边缘弯折更明显
                     2.0f,         // 逆幂衰减：弯折压在最外几个像素
-                    0.16f,        // 克制的色散，避免彩色硬边
-                    4f * d,       // 更清透的底衬
-                    0.72f,        // 高光强度
-                    -0.5f, -0.866f, // 光源方向（左上）
+                    clear ? 0.22f : 0.16f,    // 色散：clear 略强，仍避免彩色硬边
+                    (clear ? 2.5f : 4f) * d,  // 底衬模糊：clear 更清透，让内容透出来
+                    clear ? 0.92f : 0.72f,    // 高光强度：clear 更亮
+                    -0.5f, -0.866f, // 光源方向（左上）；liquid 主题会用它做一次扫光过渡
                     6f * d,       // 辉光带宽上限
                     1.08f);       // 保留主题色，避免光晕过饱和
             l.setTint(tintArgb);
@@ -80,6 +84,8 @@ public class GlassLensDelegate {
             if (lens != null) lens.release();
             lens = l;
             backdropSource = backdrop;
+            // 登记到 GlassTheme：光源扫光要能统一驱动这一批透镜
+            GlassTheme.track(host, l);
             if (!on) {
                 savedBackground = host.getBackground();
                 savedOutlineProvider = host.getOutlineProvider();
@@ -125,6 +131,8 @@ public class GlassLensDelegate {
     public void revert(View host) {
         if (!on && lens == null) return;
         on = false;
+        // 先从光源驱动里摘掉，再释放透镜：否则扫光动画可能拿到已 release 的实例
+        GlassTheme.untrack(host);
         if (lens != null) {
             lens.release();
             lens = null;

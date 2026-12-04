@@ -25,6 +25,71 @@ public class GlassTheme {
     /** 对 Activity：以布局根视图为底衬，绑定整棵树 */
     public static void bindActivity(Activity activity) {
         bindRoot(activityBackdrop(activity));
+        // 绑定完立刻起一次光源扫光：这是 Liquid Glass「流动性」最直观的表达，
+        // 只在玻璃主题 + API 33+ 生效（sweepLight 内部有门控）
+        sweepLight(activity);
+    }
+
+    // ---------------- Liquid Glass：动态光源 ----------------
+
+    /** 当前页已启用的透镜（View → Lens）。用弱引用键：View 被回收时条目自动消失，
+     *  不像静态强引用那样把已销毁的页面吊在内存里。 */
+    private static final java.util.Map<View, LiquidGlassLens> LIVE =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<View, LiquidGlassLens>());
+
+    /** 由 GlassLensDelegate 在透镜启用时登记 */
+    static void track(View host, LiquidGlassLens lens) {
+        if (host == null || lens == null) return;
+        LIVE.put(host, lens);
+    }
+
+    /** 由 GlassLensDelegate 在透镜释放前摘除 */
+    static void untrack(View host) {
+        if (host == null) return;
+        LIVE.remove(host);
+    }
+
+    /**
+     * 一次性光源扫过——Liquid Glass 的「液体」感来源。
+     *
+     * <p>Apple 的高光不是固定的：环境光变化、设备姿态、触摸都会让它移动。这里在页面进入时
+     * 让光源从左上一路扫到偏右，约 1 秒后回到默认位置，给玻璃一个「刚被点亮」的过渡。
+     *
+     * <p>为什么只扫一次、且只分 12 步：改光源会把 effectDirty 置位，下次绘制必须重建
+     * RenderEffect（RenderNode 里的效果不跟实时 uniform 走，见 setTint 注释）。按 60fps
+     * 跑满一秒意味着每个玻璃视图重建 60 次，中低端机会掉帧；12 步（约 80ms 一步）
+     * 观感已经足够连贯，重建次数降到 1/5。
+     */
+    public static void sweepLight(final Activity activity) {
+        if (activity == null || LIVE.isEmpty()) return;
+        if (!isLensActive(activity)) return;
+        final View decor = activity.getWindow() == null ? null : activity.getWindow().getDecorView();
+        if (decor == null) return;
+        for (int i = 0; i <= 12; i++) {
+            final int step = i;
+            // 用 View.postDelayed 而不是裸 Handler：页面销毁后任务随视图一起丢弃，不会泄漏
+            decor.postDelayed(() -> {
+                float p = step / 12f;
+                // 起点 (-0.5,-0.866) 是默认的左上光；向右扫并略微下压，模拟光在曲面上滑过
+                applyLight(-0.5f + p, -0.866f + p * 0.42f);
+            }, i * 80L);
+        }
+        // 扫完复位：停在偏心位置会让所有玻璃只亮一边，看着像渲染错误
+        decor.postDelayed(() -> applyLight(-0.5f, -0.866f), 13 * 80L);
+    }
+
+    private static void applyLight(float x, float y) {
+        java.util.List<java.util.Map.Entry<View, LiquidGlassLens>> snap;
+        synchronized (LIVE) {
+            snap = new java.util.ArrayList<>(LIVE.entrySet());
+        }
+        for (java.util.Map.Entry<View, LiquidGlassLens> e : snap) {
+            View v = e.getKey();
+            LiquidGlassLens l = e.getValue();
+            if (v == null || l == null) continue;
+            l.setLight(x, y);
+            v.invalidate();
+        }
     }
 
     /** 取 Activity 的布局根视图（content 的第一个子级） */

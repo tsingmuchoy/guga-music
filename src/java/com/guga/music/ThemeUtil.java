@@ -45,6 +45,12 @@ public class ThemeUtil {
                     0xFF7ADCEB, 0xFF8FAEFF, 0xFFC4A0F4),
             new Def("glass", "液态玻璃", "冰蓝紫光 · 通透折光", Material.GLASS,
                     R.style.ThemeGlass, 0xFF0A0E16, 0xFF182238, 0xFF7DD3FC, 0xFF67E8F9, 0xFFA78BFA),
+            // Apple Liquid Glass（测试版）。与上面「液态玻璃」是两个不同取向：
+            // 那个是冰蓝紫的赛博玻璃，这个是 Apple HIG 的中性玻璃——无色偏光晕、
+            // 纯白镜面边、颜色交给透过的内容。grad 只给一个端点（即纯色），
+            // 因为 Apple 的控件不用渐变，克制是这套设计语言的基调。
+            new Def("liquid", "Liquid Glass", "测试版 · 苹果液态玻璃 · 中性高光", Material.GLASS,
+                    R.style.ThemeLiquid, 0xFF0B0B0D, 0xFF1C1C21, 0xFF0A84FF),
             // detail 说明它和其它主题的关键差别：Android 12+ 的强调色由系统按壁纸生成，
             // 不是固定色；12 以下回落到 MD3 的紫色基线。文案必须讲清楚，否则用户会觉得
             // 「这个主题怎么每次颜色都不一样」。
@@ -188,5 +194,12 @@ public class ThemeUtil {
         TypedValue tv = new TypedValue();
         c.getTheme().resolveAttribute(attr, tv, true);
         return tv.data;
+    }
+
+    /** 读整数型主题属性（如 gGlassMode）。未设置或类型不对时返回 def。 */
+    public static int intAttr(Context c, int attr, int def) {
+        TypedValue tv = new TypedValue();
+        if (!c.getTheme().resolveAttribute(attr, tv, true)) return def;
+        return tv.type == TypedValue.TYPE_INT_DEC || tv.type == TypedValue.TYPE_INT_HEX ? tv.data : def;
     }
 }
