@@ -374,20 +374,21 @@ public final class GlassRegressionTest extends Instrumentation {
         } finally { runOnMainSync(activity::finish); waitForIdleSync(); }
     }
 
-    /** paper 主题要把状态栏图标改成深色，这里按版本取正确的来源：
-     *  API 30+ 用 WindowInsetsController；矩阵里有 API 27，只能保留 systemUiVisibility 旧路径。
-     *  （旧 API 已废弃，但它是 27–29 唯一可用的读法，所以单独包一层并抑制告警。） */
-    private boolean usesLightSystemIcons(Activity activity) {
-        if (Build.VERSION.SDK_INT >= 30) {
-            android.view.WindowInsetsController c = activity.getWindow().getInsetsController();
-            return c != null && (c.getSystemBarsAppearance()
-                    & android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS) != 0;
-        }
-        return legacyLightStatusBar(activity);
-    }
-
+    /**
+     * paper 主题要把状态栏图标改成深色——EdgeToEdge 用
+     * {@code SYSTEM_UI_FLAG_LIGHT_STATUS_BAR} 设置，这里必须用同一套 API 读。
+     *
+     * <p>试过按版本分支：API 30+ 改读 WindowInsetsController.getSystemBarsAppearance()，
+     * 但实测 API 33 上断言失败——{@code setSystemUiVisibility} 设的 flag 与
+     * {@code setSystemBarsAppearance} 的 appearance 位并不总是同步，读出来拿不到。
+     * 设置与读取必须同源，所以统一用旧 API：它从 API 14 一直可用到当前，
+     * minSdk 27 全程覆盖，不需要版本分支。
+     *
+     * <p>{@code @SuppressWarnings} 压掉废弃告警：这是 27–29 上唯一能读到该 flag 的方式，
+     * 而矩阵里就是有 API 27。
+     */
     @SuppressWarnings("deprecation")
-    private static boolean legacyLightStatusBar(Activity activity) {
+    private static boolean usesLightSystemIcons(Activity activity) {
         int flags = activity.getWindow().getDecorView().getSystemUiVisibility();
         return (flags & View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) != 0;
     }
