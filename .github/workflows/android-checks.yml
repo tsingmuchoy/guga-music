@@ -13,8 +13,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 27 = 当前 minSdk（Android 8.1，验证降级后低版本不崩）；33 = 现代版本回归
-        api: [27, 33]
+        # 用 include 而不是两个平行的 axis：target 必须跟 api 走，写成 axis 会展开成
+        # 4 个组合（27×default、27×google_apis、33×default、33×google_apis）。
+        #
+        # api 27 必须用 default 变体：Google 仓库里 android-27 的 google_apis 只剩
+        # arm64-v8a 与 x86（32 位），x86_64 已被下线，sdkmanager 会报
+        # "Failed to find package 'system-images;android-27;google_apis;x86_64'"，
+        # 镜像装不上 → emulator 起不来 → 测试脚本根本没执行。
+        # default 变体的 x86_64 仍在（2026-12-04 核对 dl.google.com 的 sys-img 仓库索引），
+        # 且本项目的测试只需要纯净 AOSP，不依赖 Play 服务。
+        include:
+          - api: 27
+            target: default
+          - api: 33
+            target: google_apis
     env:
       ANDROID_SDK: /usr/local/lib/android/sdk
       BT_VER: 37.0.0
@@ -40,13 +52,40 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
+      - id: android-test
+        uses: reactivecircus/android-emulator-runner@v2
+        # 不让这一步直接判 job 失败：模拟器关停阶段的 `adb emu kill` 在 emulator 已退出时
+        # 会返回 "could not connect to TCP port 5554: Connection refused"（exit 1），
+        # 而它恰恰是「测试已经失败、脚本已 exit 1、模拟器被回收」的连锁结果，
+        # 不是独立故障。测试成败交给下一步按日志判定，避免同一个失败被报成两条。
+        continue-on-error: true
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
-          target: google_apis
+          target: ${{ matrix.target }}
           disable-animations: true
           script: bash tools/test-android.sh
+
+      - name: Assert instrumentation result
+        # 以工具日志为唯一判据：GlassRegressionTest 只在全部用例通过后才写 PASS 行。
+        # 不读上一步的 outcome，因为 emulator 的 post 清理失败会把它染成 failure。
+        run: |
+          LOG=build-manual/android-test.log
+          if [ ! -f "$LOG" ]; then
+            echo "::error::no instrumentation log produced (emulator failed to boot or script aborted)"
+            exit 1
+          fi
+          if grep -q 'FAIL:' "$LOG"; then
+            echo "::error::instrumentation FAILED"
+            sed -n '/FAIL:/,$p' "$LOG" | head -40
+            exit 1
+          fi
+          if ! grep -q 'PASS:' "$LOG"; then
+            echo "::error::no PASS marker found in instrumentation log"
+            tail -40 "$LOG"
+            exit 1
+          fi
+          echo "instrumentation passed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

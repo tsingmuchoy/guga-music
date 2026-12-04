@@ -361,14 +361,35 @@ public final class GlassRegressionTest extends Instrumentation {
             } finally { screenshot.recycle(); }
             onMainChecked(() -> {
                 int count = activeLenses(activity.getWindow().getDecorView());
+                // 会真正启用透镜的主题：三者都是 Material.GLASS，且 API 33+ 才有
+                // RenderEffect/RuntimeShader。新增玻璃主题时这里必须同步，否则断言
+                // 会在「应该有透镜」的情况下期待 0，必然失败。
                 boolean expected = Build.VERSION.SDK_INT >= 33
                         && ("glass".equals(id) || "rainbow".equals(id) || "liquid".equals(id));
                 if ("paper".equals(id)) {
-                    int flags = activity.getWindow().getDecorView().getSystemUiVisibility();
-                    check((flags & View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) != 0, "paper needs dark system icons");
+                    check(usesLightSystemIcons(activity), "paper needs dark system icons");
                 }
                 check(expected ? count > 0 : count == 0, "unexpected live lens count for " + id + ": " + count);
             });
         } finally { runOnMainSync(activity::finish); waitForIdleSync(); }
+    }
+
+    /**
+     * paper 主题要把状态栏图标改成深色——EdgeToEdge 用
+     * {@code SYSTEM_UI_FLAG_LIGHT_STATUS_BAR} 设置，这里必须用同一套 API 读。
+     *
+     * <p>试过按版本分支：API 30+ 改读 WindowInsetsController.getSystemBarsAppearance()，
+     * 但实测 API 33 上断言失败——{@code setSystemUiVisibility} 设的 flag 与
+     * {@code setSystemBarsAppearance} 的 appearance 位并不总是同步，读出来拿不到。
+     * 设置与读取必须同源，所以统一用旧 API：它从 API 14 一直可用到当前，
+     * minSdk 27 全程覆盖，不需要版本分支。
+     *
+     * <p>{@code @SuppressWarnings} 压掉废弃告警：这是 27–29 上唯一能读到该 flag 的方式，
+     * 而矩阵里就是有 API 27。
+     */
+    @SuppressWarnings("deprecation")
+    private static boolean usesLightSystemIcons(Activity activity) {
+        int flags = activity.getWindow().getDecorView().getSystemUiVisibility();
+        return (flags & View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) != 0;
     }
 }
