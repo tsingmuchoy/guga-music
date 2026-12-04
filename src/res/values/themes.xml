@@ -79,24 +79,29 @@
         <item name="gBarLo">#B5161D30</item>
         <item name="gOnAccent">#10243B</item>
     </style>
+    <!-- Material You：颜色全部走 MD3 语义角色（@color/md_*），不再写死色值。
+         好处是 values-v31/md3_colors.xml 一覆盖，本主题在 Android 12+ 上就整体跟着壁纸变，
+         组件与样式一行都不用改。
+         表面层级按 MD3 的「色调高度」排：bg < elevated < surface，
+         与 MD3 surface-container-low < container < container-high 的层级关系一致。 -->
     <style name="ThemeMaterial" parent="AppTheme">
-        <item name="android:windowBackground">#0D0D12</item>
-        <item name="android:statusBarColor">#0D0D12</item>
-        <item name="android:navigationBarColor">#0D0D12</item>
-        <item name="android:colorAccent">#A8B6FF</item>
-        <item name="gBg">#0D0D12</item>
-        <item name="gElevated">#17171E</item>
-        <item name="gSurface">#1E1E26</item>
-        <item name="gAccent">#A8B6FF</item>
-        <item name="gOnAccent">#1A2140</item>
+        <item name="android:windowBackground">@color/md_surface</item>
+        <item name="android:statusBarColor">@color/md_surface</item>
+        <item name="android:navigationBarColor">@color/md_surface</item>
+        <item name="android:colorAccent">@color/md_primary</item>
+        <item name="gBg">@color/md_surface</item>
+        <item name="gElevated">@color/md_surface_container</item>
+        <item name="gSurface">@color/md_surface_container_high</item>
+        <item name="gAccent">@color/md_primary</item>
+        <item name="gOnAccent">@color/md_on_primary</item>
         <item name="gGlow1">#00000000</item>
         <item name="gGlow2">#00000000</item>
-        <item name="gGlassHi">#FF26262F</item>
-        <item name="gGlassLo">#FF1D1D24</item>
+        <item name="gGlassHi">@color/md_surface_container_highest</item>
+        <item name="gGlassLo">@color/md_surface_container</item>
         <item name="gHiLine">#1AFFFFFF</item>
-        <item name="gRim">#24FFFFFF</item>
-        <item name="gBarHi">#FF1E1E26</item>
-        <item name="gBarLo">#FF17171E</item>
+        <item name="gRim">@color/md_outline_variant</item>
+        <item name="gBarHi">@color/md_surface_container_high</item>
+        <item name="gBarLo">@color/md_surface_container</item>
     </style>
     <style name="ThemeGlass" parent="AppTheme">
         <item name="android:windowBackground">#0A0E16</item>

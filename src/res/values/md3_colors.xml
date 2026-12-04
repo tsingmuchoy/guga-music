@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Material Design 3 色彩角色 —— 暗色基线（不随系统取色的设备用这套）。
+
+  取值依据：Android 开发者官网「让用户能够在您的应用中对颜色进行个性化设置」页面给出的
+  Material 3 暗色 baseline（md_theme_dark_primary = #D0BCFF、onPrimary = #381E72、
+  primaryContainer = #4F378B、onPrimaryContainer = #EADDFF、secondary = #CCC2DC …），
+  其余容器层级按 MD3 规范的 surface-container-lowest/low/…/highest 补全。
+
+  为什么单独建一份而不是沿用项目原来的 gBg/gAccent：
+  MD3 的内核是「语义角色」而不是「具体颜色」。组件只应该知道「我要 primary-container」，
+  不该知道「我要 #4F378B」。这样 values-v31 才能用一套系统动态色把整组角色替换掉，
+  而组件代码一行都不用改。
+
+  API 31+ 的覆盖见 values-v31/md3_colors.xml（只换强调色族，不换 surface）。
+-->
+<resources>
+
+    <!-- 主色族：最显眼的按钮、选中态、FAB -->
+    <color name="md_primary">#D0BCFF</color>
+    <color name="md_on_primary">#381E72</color>
+    <color name="md_primary_container">#4F378B</color>
+    <color name="md_on_primary_container">#EADDFF</color>
+
+    <!-- 辅色族：次要控件、筛选 chip -->
+    <color name="md_secondary">#CCC2DC</color>
+    <color name="md_on_secondary">#332D41</color>
+    <color name="md_secondary_container">#4A4458</color>
+    <color name="md_on_secondary_container">#E8DEF8</color>
+
+    <!-- 第三色族：与主色形成对比的强调 -->
+    <color name="md_tertiary">#EFB8C8</color>
+    <color name="md_on_tertiary">#492532</color>
+    <color name="md_tertiary_container">#633B48</color>
+    <color name="md_on_tertiary_container">#FFD8E4</color>
+
+    <!-- 表面与容器层级：MD3 用「色调高度」区分层级，不用阴影 -->
+    <color name="md_surface">#141218</color>
+    <color name="md_on_surface">#E6E1E5</color>
+    <color name="md_surface_variant">#49454F</color>
+    <color name="md_on_surface_variant">#CAC4D0</color>
+    <color name="md_surface_container_lowest">#0F0D13</color>
+    <color name="md_surface_container_low">#1D1B20</color>
+    <color name="md_surface_container">#211F26</color>
+    <color name="md_surface_container_high">#2B2930</color>
+    <color name="md_surface_container_highest">#36343B</color>
+
+    <!-- 描边与分隔 -->
+    <color name="md_outline">#938F99</color>
+    <color name="md_outline_variant">#49454F</color>
+
+    <!-- 错误态：动态取色不提供 error 族，各版本共用同一套 -->
+    <color name="md_error">#F2B8B5</color>
+    <color name="md_on_error">#601410</color>
+    <color name="md_error_container">#8C1D18</color>
+    <color name="md_on_error_container">#F9DEDC</color>
+
+</resources>
