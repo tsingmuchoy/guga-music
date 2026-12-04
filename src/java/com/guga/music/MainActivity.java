@@ -44,6 +44,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     private int tab = 0; // 0搜索 1收藏 2历史 3我的
     private boolean favShowingTracks = false;
+    /** 预测性返回回调的句柄；null = 当前页面是「根」，返回交给系统（这样才有返回主屏幕的预览动画） */
+    private Object backToken;
     private final List<Track> displayTracks = new ArrayList<>();
     private String searchKw = "";
     private int searchPage = 1;
@@ -371,6 +373,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             styleFavChips();
             favShowingTracks = false;
             loadFolders();
+            syncBackCallback();   // 从详情切回收藏夹列表：该状态下返回交给系统
         });
         chipFavLocal.setOnClickListener(v -> {
             Haptics.tick(this);
@@ -401,17 +404,42 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         hint("搜一首歌，开始听吧 🎧");
     }
 
-    @Override
-    public void onBackPressed() {
-        // 返回键先在 App 内逐级退：收藏内容 -> 收藏夹列表；其他页 -> 搜索页；已在搜索页才退出
+    /** 当前界面还有没有「App 内上一级」可退：收藏详情、以及除搜索页外的其它 tab。 */
+    private boolean backNeedsIntercept() {
+        return (tab == 1 && favShowingTracks) || tab != 0;
+    }
+
+    /**
+     * 按界面状态注册/注销返回拦截（官方建议：回调要跟随 UI 状态启停，而不是常年挂着）。
+     * 根页面刻意不注册——用 PRIORITY_DEFAULT 注册期间系统不会播预测性返回动画，
+     * 只有把返回交回系统，用户才看得到「返回主屏幕」的桌面预览。
+     */
+    private void syncBackCallback() {
+        boolean need = backNeedsIntercept();
+        if (need && backToken == null) {
+            backToken = BackCompat.register(this, this::handleBack);
+        } else if (!need && backToken != null) {
+            BackCompat.unregister(this, backToken);
+            backToken = null;
+        }
+    }
+
+    /** 返回层级与旧的 onBackPressed 完全一致：收藏详情 → 收藏夹列表；其它 tab → 搜索页。 */
+    private void handleBack() {
         if (tab == 1 && favShowingTracks) {
             backFromFolder();
-            return;
-        }
-        if (tab != 0) {
+        } else if (tab != 0) {
             selectTab(0);
-            return;
+        } else {
+            finish();   // 兜底：该状态下回调本应已注销，正常走不到
         }
+        syncBackCallback();   // 退完一级后状态变了，重新判断要不要继续拦
+    }
+
+    @Override
+    public void onBackPressed() {
+        // API 33+ 系统走 OnBackInvokedCallback，不会进这里；27–32 靠这里把事件转给 BackCompat
+        if (BackCompat.dispatch(this)) return;
         super.onBackPressed();
     }
 
@@ -434,6 +462,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             styleFavChips();
             if (favLocalMode) showLocalLists();
         }
+        // 从设置页/播放页回来时 tab 与收藏详情状态可能已变，重新对齐一次返回拦截
+        syncBackCallback();
     }
 
     @Override
@@ -441,6 +471,13 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         PlayerService s = PlayerService.get();
         if (s != null) s.removeListener(this);
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        // 主题切换会 recreate 本页：旧 Window 销毁时回调本会失效，显式注销避免重建后叠加
+        if (backToken != null) { BackCompat.unregister(this, backToken); backToken = null; }
+        super.onDestroy();
     }
 
     // ---------------- 标签页 ----------------
@@ -501,6 +538,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             if (barMini != null) barMini.post(barMini::invalidate);
             if (barTabs != null) barTabs.post(barTabs::invalidate);
         }
+        // 切页会改变「还有没有上一级」：搜索页要交出返回（交给系统），其它 tab 要自己接管
+        syncBackCallback();
     }
 
     /** 真液态玻璃重录：底栏 + 搜索区（列表滚动/切页后底衬变了时调用） */
@@ -1282,6 +1321,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         favShowingTracks = false;
         showFolders();
         styleFavChips();
+        syncBackCallback();   // 已退回收藏夹列表：若此时在收藏 tab，返回应交给系统（退出 App）
     }
 
     private void openFolder(BiliApi.FavFolder f) {
@@ -1293,6 +1333,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 if (tab != 1) return;
                 favShowingTracks = true;
                 llFavSwitch.setVisibility(View.GONE);
+                syncBackCallback();   // 进了收藏详情：从现在起返回要退到收藏夹列表，而不是退出 App
                 favTracksAll.clear();
                 favTracksAll.addAll(v);
                 favPage = 1;

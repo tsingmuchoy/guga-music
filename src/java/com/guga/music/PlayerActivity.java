@@ -200,6 +200,26 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         discSpin.start();
         discSpin.pause();
         refreshMode();
+        // 预测性返回：播放页要常驻接管，原因见 handleBack()。放在 onCreate 末尾，
+        // 保证 llQueueSheet 与 sheetMinH 都已初始化，返回时可以先判面板状态。
+        // 用 registerAnimated：API 34+ 手势滑动过程中就能把队列面板按进度收起来（真「预测性」），
+        // API 33 退化为只拦截不跟手，27–32 走 onBackPressed 转发。
+        backToken = BackCompat.registerAnimated(this, new BackCompat.AnimatedHandler() {
+            @Override public void onBack() { handleBack(); }
+
+            @Override public void onBackProgress(float p) {
+                // 只有「返回会先收面板」这一级才做跟手：面板高度从展开态线性收到收起态，
+                // 手指滑到哪面板就收到哪，松手即完成收起。面板本来就没展开时不做任何事，
+                // 那一步的返回目标是主界面，没有可跟随的位移。
+                if (!sheetExpanded || llQueueSheet == null) return;
+                setSheetHeight((int) (sheetMaxH - (sheetMaxH - sheetMinH) * p));
+            }
+
+            @Override public void onBackCancelled() {
+                // 用户滑到一半收回手指：面板弹回展开态，不能停在半截高度
+                if (sheetExpanded && llQueueSheet != null) animateSheetTo(sheetMaxH);
+            }
+        });
     }
 
     private void loadLyrics(final Track t) {
@@ -618,13 +638,41 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         ThemeUtil.gradientText(btnMode);
     }
 
-    @Override
-    public void onBackPressed() {
-        // 回到主界面而不是退到桌面
+    /** 预测性返回回调句柄（见 onCreate 注册、onDestroy 注销） */
+    private Object backToken;
+
+    /**
+     * 播放页的返回分两级：
+     * 1) 队列面板展开着 → 先收起面板。用户刚上滑拉开的抽屉，返回手势第一下应该关它，
+     *    这与系统「返回上一层」的心智一致；直接退回主界面会显得跳级。
+     * 2) 面板已收起 → 回主界面（不是退到桌面）。播放页通常是用户从主界面点进来的，
+     *    但队列被替换过、或从通知/小部件直达时，上一页并不是主界面，所以这里显式
+     *    REORDER_TO_FRONT 回主界面，而不是靠 finish() 碰运气。
+     *
+     * 为什么必须常驻注册、不能像主界面那样「需要时才注册」：本页的返回目标不是上一页，
+     * 系统无法预测要回到哪里，交回系统只会退出到桌面。代价是本页没有系统预测动画，
+     * 由 animateSheetTo / Activity 切换动画承担视觉过渡。
+     */
+    private void handleBack() {
+        if (sheetExpanded && llQueueSheet != null) {
+            animateSheetTo(sheetMinH);
+            return;
+        }
+        goHome();
+    }
+
+    private void goHome() {
         android.content.Intent it = new android.content.Intent(this, MainActivity.class);
         it.addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         startActivity(it);
         finish();
+    }
+
+    @Override
+    public void onBackPressed() {
+        // API 33+ 由 OnBackInvokedCallback 接管，不会进这里；27–32 靠这条转发路径
+        if (BackCompat.dispatch(this)) return;
+        super.onBackPressed();
     }
 
     @Override
@@ -663,6 +711,8 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
     protected void onDestroy() {
         // 无限旋转动画与 ivCover 互持引用，仅 pause 会在退出页面后仍挂住 Activity；销毁时取消
         if (discSpin != null) { discSpin.cancel(); discSpin = null; }
+        // 注销返回回调：虽然回调随 Window 销毁也会失效，显式注销避免重复进入本页时叠加多个
+        if (backToken != null) { BackCompat.unregister(this, backToken); backToken = null; }
         super.onDestroy();
     }
 
