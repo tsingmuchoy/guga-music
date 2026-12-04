@@ -21,6 +21,11 @@
     <attr name="gBarHi" format="color" />
     <attr name="gBarLo" format="color" />
     <attr name="gBottomShade" format="color" />
+    <!-- Liquid Glass 变体（0=regular，1=clear），见 Apple HIG「Materials / Liquid Glass」：
+         regular 模糊并调整背景亮度以保证文字可读，系统绝大多数组件用它；
+         clear 高度透明、突出底下的内容，只适合盖在照片/视频这类视觉丰富的背景上，
+         且亮背景下要再加约 35% 的暗化层。未设置时按 regular 处理。 -->
+    <attr name="gGlassMode" format="integer" />
     <attr name="gDialog" format="color" />
     <attr name="gHandle" format="color" />
     <attr name="gSmallHandle" format="color" />

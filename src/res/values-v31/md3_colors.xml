@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Material You 动态取色（Android 12 / API 31 起）。
+
+  资源来源：@android:color/system_accent1_* / system_accent2_* / system_accent3_*
+  是 Android 12 起公开的系统色（已在 android.jar 资源表核对：flags=0x40001000 即 PUBLIC，
+  13 档 0/10/50/100/…/1000，正好对应官网说的「每种关键色含 13 种色调」）。
+  系统按壁纸（或用户在「壁纸和样式」里选的色款）生成这套色，改壁纸这里就跟着变。
+
+  只覆盖「强调色族」，不覆盖 surface / surface-container：
+  无后缀的 system_* 是 t=0x01 的引用，内部指向 _light / _dark 两个变体，会随系统深浅色
+  模式自动切换。若让 surface 也跟着切，系统处于浅色模式时 App 的暗色底会被刷成浅灰，
+  整个界面就废了。所以：强调色跟随壁纸（这是 Material You 的核心体验），
+  背景与容器层级保持项目自己的暗色基线（values/md3_colors.xml）。
+
+  档位换算：Android 的 system_accentN_X 中 X = tone × 10，
+  例如 tone 80 → system_accent1_800。这与 MD3「深色主题 primary = tone 80」一致。
+-->
+<resources>
+
+    <!-- primary：tone 80 / on: 20 / container: 30 / onContainer: 90 -->
+    <color name="md_primary">@android:color/system_accent1_800</color>
+    <color name="md_on_primary">@android:color/system_accent1_200</color>
+    <color name="md_primary_container">@android:color/system_accent1_300</color>
+    <color name="md_on_primary_container">@android:color/system_accent1_900</color>
+
+    <!-- secondary：系统推导的辅色（比主色低饱和） -->
+    <color name="md_secondary">@android:color/system_accent2_800</color>
+    <color name="md_on_secondary">@android:color/system_accent2_200</color>
+    <color name="md_secondary_container">@android:color/system_accent2_300</color>
+    <color name="md_on_secondary_container">@android:color/system_accent2_900</color>
+
+    <!-- tertiary：系统推导的第三色，用于与主色形成对比的强调 -->
+    <color name="md_tertiary">@android:color/system_accent3_800</color>
+    <color name="md_on_tertiary">@android:color/system_accent3_200</color>
+    <color name="md_tertiary_container">@android:color/system_accent3_300</color>
+    <color name="md_on_tertiary_container">@android:color/system_accent3_900</color>
+
+</resources>

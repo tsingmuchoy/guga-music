@@ -35,7 +35,9 @@ public final class GlassRegressionTest extends Instrumentation {
             onMainChecked(this::testSurfacesAndLegacyIds);
             testPlaybackLyrics();
             testThemePicker();
-            for (String theme : new String[]{"glass", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
+            // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
+            //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
+            for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
             result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, shader, playback lyrics, theme picker, theme screenshots\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {

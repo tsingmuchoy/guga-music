@@ -79,24 +79,57 @@
         <item name="gBarLo">#B5161D30</item>
         <item name="gOnAccent">#10243B</item>
     </style>
+    <!-- Material You：颜色全部走 MD3 语义角色（@color/md_*），不再写死色值。
+         好处是 values-v31/md3_colors.xml 一覆盖，本主题在 Android 12+ 上就整体跟着壁纸变，
+         组件与样式一行都不用改。
+         表面层级按 MD3 的「色调高度」排：bg < elevated < surface，
+         与 MD3 surface-container-low < container < container-high 的层级关系一致。 -->
     <style name="ThemeMaterial" parent="AppTheme">
-        <item name="android:windowBackground">#0D0D12</item>
-        <item name="android:statusBarColor">#0D0D12</item>
-        <item name="android:navigationBarColor">#0D0D12</item>
-        <item name="android:colorAccent">#A8B6FF</item>
-        <item name="gBg">#0D0D12</item>
-        <item name="gElevated">#17171E</item>
-        <item name="gSurface">#1E1E26</item>
-        <item name="gAccent">#A8B6FF</item>
-        <item name="gOnAccent">#1A2140</item>
+        <item name="android:windowBackground">@color/md_surface</item>
+        <item name="android:statusBarColor">@color/md_surface</item>
+        <item name="android:navigationBarColor">@color/md_surface</item>
+        <item name="android:colorAccent">@color/md_primary</item>
+        <item name="gBg">@color/md_surface</item>
+        <item name="gElevated">@color/md_surface_container</item>
+        <item name="gSurface">@color/md_surface_container_high</item>
+        <item name="gAccent">@color/md_primary</item>
+        <item name="gOnAccent">@color/md_on_primary</item>
         <item name="gGlow1">#00000000</item>
         <item name="gGlow2">#00000000</item>
-        <item name="gGlassHi">#FF26262F</item>
-        <item name="gGlassLo">#FF1D1D24</item>
+        <item name="gGlassHi">@color/md_surface_container_highest</item>
+        <item name="gGlassLo">@color/md_surface_container</item>
         <item name="gHiLine">#1AFFFFFF</item>
-        <item name="gRim">#24FFFFFF</item>
-        <item name="gBarHi">#FF1E1E26</item>
-        <item name="gBarLo">#FF17171E</item>
+        <item name="gRim">@color/md_outline_variant</item>
+        <item name="gBarHi">@color/md_surface_container_high</item>
+        <item name="gBarLo">@color/md_surface_container</item>
+    </style>
+    <!-- Liquid Glass（测试版）：按 Apple HIG「Materials / Liquid Glass」重做的中性玻璃。
+         与上面 ThemeGlass 的关键差别是**不加彩色光晕**——Apple 的规范是让透过玻璃的内容
+         决定颜色，材质本身不应该自发光，所以 gGlow1/gGlow2 全透明。
+         高光用纯白（gGlassHi/gHiLine），边缘亮线比其它主题更亮，因为 Apple 的镜面边是它
+         最容易被认出来的特征。gGlassMode=0 取 regular 变体：本 App 的玻璃盖在文字密集的
+         底栏/按钮上，可读性优先；若将来把它盖到专辑封面这类视觉丰富的内容上，可改 1（clear）。
+         gBottomShade 约 35% 暗化，对应 Apple 对 clear 变体的暗化层建议，这里作为底衬压暗保留。 -->
+    <style name="ThemeLiquid" parent="AppTheme">
+        <item name="android:windowBackground">#0B0B0D</item>
+        <item name="android:statusBarColor">#0B0B0D</item>
+        <item name="android:navigationBarColor">#0B0B0D</item>
+        <item name="android:colorAccent">#0A84FF</item>
+        <item name="gBg">#0B0B0D</item>
+        <item name="gElevated">#141418</item>
+        <item name="gSurface">#1C1C21</item>
+        <item name="gAccent">#0A84FF</item>
+        <item name="gOnAccent">#FFFFFF</item>
+        <item name="gGlow1">#00000000</item>
+        <item name="gGlow2">#00000000</item>
+        <item name="gGlassHi">#3DFFFFFF</item>
+        <item name="gGlassLo">#12FFFFFF</item>
+        <item name="gHiLine">#8CFFFFFF</item>
+        <item name="gRim">#2EFFFFFF</item>
+        <item name="gBarHi">#A61C1C21</item>
+        <item name="gBarLo">#93141418</item>
+        <item name="gBottomShade">#59000000</item>
+        <item name="gGlassMode">0</item>
     </style>
     <style name="ThemeGlass" parent="AppTheme">
         <item name="android:windowBackground">#0A0E16</item>

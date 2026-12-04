@@ -267,9 +267,11 @@ public class LiquidGlassLens {
     private final float falloff;
     private final float dispersion;
     private final float blurPx;
-    private final float spec;
-    private final float lightX;
-    private final float lightY;
+    /** 高光强度与光源方向不设 final：Apple 的 Liquid Glass 高光会随环境/触摸变化，
+     *  「液态玻璃（测试版）」主题靠 {@link #setLight} 做一次性扫光过渡。 */
+    private float spec;
+    private float lightX;
+    private float lightY;
     private final float rimBandMaxPx;
     private final float sat;
 
@@ -285,9 +287,30 @@ public class LiquidGlassLens {
         }
     }
 
+    /**
+     * 动态光源方向。Apple 的 Liquid Glass 高光不是固定的：环境光变、设备姿态变、手指按下，
+     * 亮边都会跟着走，这是「液体」感的来源。方向向量无需归一化，着色器只用它算点积。
+     *
+     * <p>注意：必须置 {@link #effectDirty}——RenderNode 里的效果不跟实时 uniform 走，
+     * 只有重建时设的 uniform 才落到画面（v1.52.5 踩过这个坑，见 setTint 注释）。
+     */
+    public void setLight(float x, float y) {
+        if (lightX != x || lightY != y) {
+            lightX = x; lightY = y;
+            effectDirty = true;
+        }
+    }
+
+    /** 动态高光强度：按下/聚焦时调高，制造「玻璃被点亮」的反馈 */
+    public void setSpecStrength(float v) {
+        if (spec != v) {
+            spec = v;
+            effectDirty = true;
+        }
+    }
+
     /** 选中态芯片等保留底色时用（straight-alpha ARGB，a=0 关闭） */
-    public void setTint(int argb) {
-        // v1.52.7：改动必须强制重建效果——v1.52.5 的每帧设 uniform 在真机上没生效
+    public void setTint(int argb) {        // v1.52.7：改动必须强制重建效果——v1.52.5 的每帧设 uniform 在真机上没生效
         //（RenderNode 里的效果不跟实时 uniform 走），只有重建时设的 uniform 才落到画面；
         // 而全中文芯片尺寸不变时本来不会重建，所以染色卡死。改动即标记，下次绘制重建。
         if (tintArgb != argb) {
