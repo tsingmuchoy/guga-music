@@ -26,7 +26,7 @@ public class GlassTheme {
     public static void bindActivity(Activity activity) {
         bindRoot(activityBackdrop(activity));
         // 绑定完立刻起一次光源扫光：这是 Liquid Glass「流动性」最直观的表达，
-        // 只在玻璃主题 + API 33+ 生效（sweepLight 内部有门控）
+        // 只在 Liquid Glass 主题 + API 33+ 生效（sweepLight 内部有门控）
         sweepLight(activity);
     }
 
@@ -69,6 +69,8 @@ public class GlassTheme {
     public static void sweepLight(final Activity activity) {
         if (activity == null || LIVE.isEmpty()) return;
         if (!isLensActive(activity)) return;
+        // 扫光只属于新 Liquid Glass 主题：旧 glass 主题在 v1.54.2 已定版，进页面不扫光
+        if (!"liquid".equals(ThemeUtil.effective(activity).id)) return;
         final View decor = activity.getWindow() == null ? null : activity.getWindow().getDecorView();
         if (decor == null) return;
         final int gen = ++sweepGen;

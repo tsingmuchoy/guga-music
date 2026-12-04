@@ -301,14 +301,6 @@ public class LiquidGlassLens {
         }
     }
 
-    /** 动态高光强度：按下/聚焦时调高，制造「玻璃被点亮」的反馈 */
-    public void setSpecStrength(float v) {
-        if (spec != v) {
-            spec = v;
-            effectDirty = true;
-        }
-    }
-
     /** 选中态芯片等保留底色时用（straight-alpha ARGB，a=0 关闭） */
     public void setTint(int argb) {        // v1.52.7：改动必须强制重建效果——v1.52.5 的每帧设 uniform 在真机上没生效
         //（RenderNode 里的效果不跟实时 uniform 走），只有重建时设的 uniform 才落到画面；

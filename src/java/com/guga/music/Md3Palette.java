@@ -4,12 +4,8 @@ package com.guga.music;
  * Material Design 3 调色板生成器（Material You 配色算法的精简实现）。
  *
  * <p>用途：从一个种子色推出一整套同色相的色调阶梯（tonal palette），再按 MD3 的暗色
- * 角色规则取出 primary / on-primary / container 等语义色。用于两件事：
- * <ul>
- *   <li>「Material You」主题下，渐变端点跟着系统动态色走（见 ThemeUtil.gradColors）。</li>
- *   <li>把第三方品牌色（如哔哩哔哩粉）调和到当前主题色相上，避免刺眼撞色
- *       （对应官方的 HarmonizedColors 思路）。</li>
- * </ul>
+ * 角色规则取出 primary / on-primary / container 等语义色。用于「Material You」主题下，
+ * 渐变端点跟着系统动态色走（见 ThemeUtil.gradColors）。
  *
  * <p>算法说明：MD3 的 tone 定义就是 CIELAB 的 L*（0 全黑、100 全白），所以这里用
  * sRGB→Lab→sRGB 来做。与 Material Color Utilities 的 HCT 相比，色相与明度的处理一致，

@@ -241,8 +241,14 @@ public final class GlassRegressionTest extends Instrumentation {
         }
         // 只注入曲目/索引，既不会请求真实歌源，也不会修改用户播放档案。
         PlayerService simulated = new PlayerService();
-        simulated.getQueue().add(a);
-        simulated.getQueue().add(b);
+        // getQueue() 自 PR #7 起返回防御性拷贝，直接 add 会丢进用完即弃的副本；
+        // 改走反射读出内部 queue 字段再 add（queue 是 final 字段，只 get 不 set）。
+        java.lang.reflect.Field queueField = PlayerService.class.getDeclaredField("queue");
+        queueField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.List<Track> q = (java.util.List<Track>) queueField.get(simulated);
+        q.add(a);
+        q.add(b);
         java.lang.reflect.Field index = PlayerService.class.getDeclaredField("index");
         java.lang.reflect.Field instance = PlayerService.class.getDeclaredField("inst");
         index.setAccessible(true);

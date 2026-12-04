@@ -208,9 +208,8 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
             @Override public void onBack() { handleBack(); }
 
             @Override public void onBackProgress(float p) {
-                // 只有「返回会先收面板」这一级才做跟手：面板高度从展开态线性收到收起态，
-                // 手指滑到哪面板就收到哪，松手即完成收起。面板本来就没展开时不做任何事，
-                // 那一步的返回目标是主界面，没有可跟随的位移。
+                // 手势接管面板高度：先停掉进行中的收/展动画，否则它会和手指的逐帧高度打架
+                if (sheetAnim != null) sheetAnim.cancel();
                 if (!sheetExpanded || llQueueSheet == null) return;
                 setSheetHeight((int) (sheetMaxH - (sheetMaxH - sheetMinH) * p));
             }
@@ -288,6 +287,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
     }
     private int sheetMinH, sheetMaxH;
     private boolean sheetExpanded;
+    private android.animation.ValueAnimator sheetAnim; // 进行中的面板收/展动画（手势接管时先停掉）
     private float dragStartY;
     private int dragStartH;
     private boolean sheetDragMoved;
@@ -396,13 +396,15 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         boolean willExpand = target == sheetMaxH;
         if (willExpand != sheetExpanded) Haptics.tick(this);
         sheetExpanded = willExpand;
+        if (sheetAnim != null) sheetAnim.cancel();
         android.animation.ValueAnimator va = android.animation.ValueAnimator.ofInt(llQueueSheet.getHeight(), target);
         va.setDuration(220);
         va.setInterpolator(new android.view.animation.DecelerateInterpolator());
         va.addUpdateListener(a -> setSheetHeight((Integer) a.getAnimatedValue()));
         va.addListener(new android.animation.AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(android.animation.Animator a) { scheduleSheetBlur(0); }
+            @Override public void onAnimationEnd(android.animation.Animator a) { sheetAnim = null; scheduleSheetBlur(0); }
         });
+        sheetAnim = va;
         va.start();
     }
 

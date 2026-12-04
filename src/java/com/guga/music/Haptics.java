@@ -99,6 +99,9 @@ public class Haptics {
         return null;
     }
 
+    /** 滚动棘轮触感：列表滚动时每划过一个条目轻震一下，像拨齿轮「划起来」的手感。
+     *  只在滚动未静止时触发，45ms 节流防震成一片；走总开关（设置里关了就静默）。
+     *  注意：目标列表若已有自己的 OnScrollListener 不要用这个（会被覆盖），在那边内联同样的逻辑 */
     public static void attachRatchet(final android.widget.AbsListView lv) {
         final int[] lastIdx = {-1};
         final long[] lastAt = {0};
