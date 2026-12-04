@@ -362,7 +362,7 @@ public final class GlassRegressionTest extends Instrumentation {
             onMainChecked(() -> {
                 int count = activeLenses(activity.getWindow().getDecorView());
                 boolean expected = Build.VERSION.SDK_INT >= 33
-                        && ("glass".equals(id) || "rainbow".equals(id));
+                        && ("glass".equals(id) || "rainbow".equals(id) || "liquid".equals(id));
                 if ("paper".equals(id)) {
                     int flags = activity.getWindow().getDecorView().getSystemUiVisibility();
                     check((flags & View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) != 0, "paper needs dark system icons");
