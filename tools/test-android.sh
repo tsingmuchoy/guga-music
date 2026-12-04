@@ -31,8 +31,18 @@ find "$OUT/test-classes" -name '*.class' > "$OUT/test-sources.txt"
 "$APKSIGNER" sign --ks "$OUT/debug.keystore" --ks-pass pass:android --key-pass pass:android "$OUT/test-aligned.apk"
 adb install -r app-v1.53.0-dev.apk
 adb install -r "$OUT/test-aligned.apk"
-adb shell am instrument -w com.guga.music.tests/com.guga.music.GlassRegressionTest | tee "$OUT/android-test.log"
+# instrumentation 失败时 am 自己的退出码可能是非 0；这里不断言，改用日志里的 PASS/FAIL
+# 判据（workflow 另有一个 step 按日志判定），保证无论成败都能收集截图与 logcat。
+adb shell am instrument -w com.guga.music.tests/com.guga.music.GlassRegressionTest 2>&1 | tee "$OUT/android-test.log" || true
 mkdir -p "$OUT/screenshots"
-adb pull /sdcard/Android/data/com.guga.music/files/glass-preview/. "$OUT/screenshots/" || true
-adb logcat -d -t 300 > "$OUT/logcat.txt"
+# 测试在截图表单前就失败时，设备上的 glass-preview 目录根本不会建出来。
+# 先探测再拉，否则 adb 会打 "failed to stat remote object ... No such file or directory"，
+# 把真正的失败原因埋在这条噪音后面。
+if adb shell "[ -d /sdcard/Android/data/com.guga.music/files/glass-preview ]" 2>/dev/null; then
+  adb pull /sdcard/Android/data/com.guga.music/files/glass-preview/. "$OUT/screenshots/" || true
+else
+  echo "no screenshots: glass-preview not created (test aborted before captureTheme)"
+fi
+# logcat 拉不到（设备已断）不该中断脚本：它对结论无影响，只用来辅助排障
+adb logcat -d -t 300 > "$OUT/logcat.txt" 2>/dev/null || true
 grep -q 'PASS: visibility' "$OUT/android-test.log"

@@ -361,14 +361,34 @@ public final class GlassRegressionTest extends Instrumentation {
             } finally { screenshot.recycle(); }
             onMainChecked(() -> {
                 int count = activeLenses(activity.getWindow().getDecorView());
+                // 会真正启用透镜的主题：三者都是 Material.GLASS，且 API 33+ 才有
+                // RenderEffect/RuntimeShader。新增玻璃主题时这里必须同步，否则断言
+                // 会在「应该有透镜」的情况下期待 0，必然失败。
                 boolean expected = Build.VERSION.SDK_INT >= 33
                         && ("glass".equals(id) || "rainbow".equals(id) || "liquid".equals(id));
                 if ("paper".equals(id)) {
-                    int flags = activity.getWindow().getDecorView().getSystemUiVisibility();
-                    check((flags & View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) != 0, "paper needs dark system icons");
+                    check(usesLightSystemIcons(activity), "paper needs dark system icons");
                 }
                 check(expected ? count > 0 : count == 0, "unexpected live lens count for " + id + ": " + count);
             });
         } finally { runOnMainSync(activity::finish); waitForIdleSync(); }
+    }
+
+    /** paper 主题要把状态栏图标改成深色，这里按版本取正确的来源：
+     *  API 30+ 用 WindowInsetsController；矩阵里有 API 27，只能保留 systemUiVisibility 旧路径。
+     *  （旧 API 已废弃，但它是 27–29 唯一可用的读法，所以单独包一层并抑制告警。） */
+    private boolean usesLightSystemIcons(Activity activity) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c = activity.getWindow().getInsetsController();
+            return c != null && (c.getSystemBarsAppearance()
+                    & android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS) != 0;
+        }
+        return legacyLightStatusBar(activity);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean legacyLightStatusBar(Activity activity) {
+        int flags = activity.getWindow().getDecorView().getSystemUiVisibility();
+        return (flags & View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) != 0;
     }
 }
