@@ -63,27 +63,12 @@ public final class Md3Palette {
     public int onPrimaryContainer() { return tone(90); }
 
     /**
-     * 渐变端点对：起点用 accent 本身，终点取更深一档的 container 色。
+     * 渐变端点对：起点用 primary（tone 80），终点取中明度（tone 60）。
      * 两者同色相、明度差够大，渐变不会糊成一片，也不会像「accent + 另一个色相」
      * 那样在动态取色下变成突兀的双色渐变。
      */
-    public int[] gradientPair(int accent) {
-        return new int[]{accent, tone(60)};
-    }
-
-    /**
-     * 把任意颜色「调和」到种子色的色相上：保留原色的明度与相对彩度，只改色相。
-     * 用于第三方品牌色（哔哩粉、网易云红等）在动态主题下不显得格格不入。
-     */
-    public static int harmonize(int color, int seed) {
-        double[] cl = rgbToLab(color);
-        double[] sl = rgbToLab(seed);
-        double seedHue = Math.atan2(sl[2], sl[1]);
-        double c = Math.hypot(cl[1], cl[2]);
-        // 彩度只保留一部分：完全追随种子色相会让品牌色失去辨识度
-        double cc = Math.min(c, chromaAt(cl[0], c)) * 0.75;
-        double[] out = labToRgb(cl[0], cc * Math.cos(seedHue), cc * Math.sin(seedHue));
-        return 0xFF000000 | ((int) out[0] << 16) | ((int) out[1] << 8) | (int) out[2];
+    public int[] gradientPair() {
+        return new int[]{primary(), tone(60)};
     }
 
     /**

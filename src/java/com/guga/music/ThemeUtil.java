@@ -117,6 +117,10 @@ public class ThemeUtil {
     }
 
     // ---------------- 渐变渲染（v1.24.1：主题不再只是纯色强调） ----------------
+    /** Material You 渐变的调色板缓存：同一主题内 accent 不变，没必要每次调用都重算 18 档 Lab */
+    private static int cachedGradAccent;
+    private static Md3Palette cachedGradPalette;
+
     /**
      * 主题渐变端点。
      *
@@ -125,13 +129,23 @@ public class ThemeUtil {
      * 就会出现「按钮是壁纸色、渐变文字还是旧蓝紫」的脱节。所以这里改为从当前主题实取
      * gAccent，再用 Md3Palette 生成同色相的深一档作第二端点。
      *
+     * <p>调色板按 accent 缓存：本方法在绘制路径上（渐变文字、图标、背景）被反复调用，
+     * 每次重建调色板意味着 18 次 sRGB↔Lab 三角运算，滚动列表时会累加成明显开销。
+     * 返回的数组每次都新建——GradientDrawable / LinearGradient 会持有它，不能共用。
+     *
      * <p>其它主题（玻璃/纸张/机匣…）保持各自手工调好的固定渐变，不受影响。
      */
     public static int[] gradColors(Context c) {
         Def d = effective(c);
         if (d.material == Material.SOFT) {
             int accent = color(c, R.attr.gAccent);
-            if (accent != 0) return Md3Palette.fromSeed(accent).gradientPair(accent);
+            if (accent != 0) {
+                if (cachedGradPalette == null || accent != cachedGradAccent) {
+                    cachedGradPalette = Md3Palette.fromSeed(accent);
+                    cachedGradAccent = accent;
+                }
+                return cachedGradPalette.gradientPair();
+            }
         }
         return d.grad;
     }

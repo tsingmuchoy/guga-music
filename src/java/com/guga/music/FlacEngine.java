@@ -91,7 +91,10 @@ public class FlacEngine {
     private boolean endedFired = false;
 
     /** 垂死信号：引擎已 stop 或世代已换，解码线程据此静默退出，绝不走 onError */
-    private static final class StoppedSignal extends RuntimeException {}
+    private static final class StoppedSignal extends RuntimeException {
+        // 异常会被跨线程传递（解码线程 → 主线程回调），显式声明版本号避免序列化告警
+        private static final long serialVersionUID = 1L;
+    }
 
     public FlacEngine(Context ctx, Callback cb) {
         this.ctx = ctx.getApplicationContext();

@@ -57,16 +57,28 @@ public final class BackCompat {
             java.util.Collections.synchronizedMap(new WeakHashMap<Activity, Handler>());
 
     /**
+     * 低版本路径的 token 哨兵。
+     *
+     * <p>必须非 null：调用方（如 MainActivity.syncBackCallback）用 {@code backToken != null}
+     * 判断「当前是否已注册」，进而在不需要拦截时走注销分支。早先这里返回 null，导致低版本
+     * 永远判断为「没注册过」，handler 只增不减——虽然当前 handleBack 与 super.onBackPressed()
+     * 恰好都走 finish() 看不出问题，但语义是错的，改一次返回逻辑就会暴露。
+     */
+    private static final Object FALLBACK_TOKEN = new Object();
+
+    /**
      * 注册普通返回拦截（无进度回调）。返回的 token 交给 {@link #unregister}；
-     * API &lt; 33 时无 token，返回 null。
+     * 任何情况下都不会返回 null（除非入参为空），这样调用方能可靠地判断「已注册」。
      */
     public static Object register(Activity act, Handler h) {
         if (act == null || h == null) return null;
         if (Build.VERSION.SDK_INT >= 33) {
-            return Api33.register(act, h);
+            Object token = Api33.register(act, h);
+            // dispatcher 为 null（极罕见）时退化为低版本路径，保证仍能拦截、仍能注销
+            if (token != null) return token;
         }
         FALLBACK.put(act, h);
-        return null;
+        return FALLBACK_TOKEN;
     }
 
     /**
@@ -81,11 +93,11 @@ public final class BackCompat {
         return register(act, h);
     }
 
-    /** 注销。token 为 null 时按低版本路径处理。 */
+    /** 注销。token 为哨兵或 null（低版本路径）时从转发表移除。 */
     public static void unregister(Activity act, Object token) {
         if (act == null) return;
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (token != null) Api33.unregister(act, token);
+        if (Build.VERSION.SDK_INT >= 33 && token != null && token != FALLBACK_TOKEN) {
+            Api33.unregister(act, token);
             return;
         }
         FALLBACK.remove(act);

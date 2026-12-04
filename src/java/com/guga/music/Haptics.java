@@ -42,9 +42,6 @@ public class Haptics {
     /** 重压：长按类操作 */
     public static void heavy(Context c) { fire(c, VibrationEffect.EFFECT_HEAVY_CLICK, 30, 180); }
 
-    /** 滚动棘轮触感：列表滚动时每划过一个条目轻震一下，像拨齿轮「划起来」的手感。
-     *  只在滚动未静止时触发，45ms 节流防震成一片；走总开关（设置里关了就静默）。
-     *  注意：目标列表若已有自己的 OnScrollListener 不要用这个（会被覆盖），在那边内联同样的逻辑 */
     /** 内容滚动棘轮（ScrollView 版）：手指滑动时每滚过约 48dp 轻震一下。
      *  只认「手指按下开始」的滚动会话（停滚 300ms 视为结束，惯性段包含在内），
      *  程序自动滚动不会触发；总开关关了自动静默 */

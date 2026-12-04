@@ -683,7 +683,6 @@ out.add(c);
 }
 }
 
-/** 按手动候选的定位直接取歌词原文（后台线程调用） */
 /** 按手动候选的定位直接取歌词（连带译文，罗马音由 maybeEnrich 统一补）。后台线程调用 */
 public static LrcPack fetchBoundPack(MCand c) {
 try {

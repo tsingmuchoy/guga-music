@@ -657,6 +657,7 @@ return best;
 
 /** B 站搜索被风控拦截（区别于「真的搜不到」）：导入方据此退避重试、别把歌误判成未匹配 */
 public static class BlockedException extends Exception {
+private static final long serialVersionUID = 1L;
 public BlockedException(String m) { super(m); }
 }
 
