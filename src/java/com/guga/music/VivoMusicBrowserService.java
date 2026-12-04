@@ -148,6 +148,10 @@ public class VivoMusicBrowserService extends MediaBrowserService {
     @Override
     public BrowserRoot onGetRoot(String clientPackageName, int clientUid, Bundle rootHints) {
         publishToken(null);
+        // 面板刚连上的这一刻，它还没机会收到 onExtrasChanged。若此时歌已经在播（歌词也早就
+        // 发布过），不补推的话面板要等到下一次换行才显示歌词，开头十几秒是空的。
+        PlayerService ps = PlayerService.get();
+        if (ps != null) ps.republishVivoLyrics();
         Bundle extras = new Bundle();
         extras.putString("guga_app", "com.guga.music");
         return new BrowserRoot(ROOT_ID, extras);
