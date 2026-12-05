@@ -73,6 +73,8 @@ public class LyricsSearchActivity extends Activity {
         tvStatus = findViewById(R.id.tvLyrStatus);
         llSrcFilter = findViewById(R.id.llSrcFilter);
         hsvSrcFilter = findViewById(R.id.hsvSrcFilter);
+        if (GlassTheme.isLensActive(this))
+            hsvSrcFilter.setOnScrollChangeListener((v, x, y, ox, oy) -> GlassTheme.invalidateGlass(llSrcFilter));
         btnAuto = findViewById(R.id.btnAutoRestore);
         lv = findViewById(R.id.lvCand);
         lv.setAdapter(adapter);
@@ -112,7 +114,7 @@ public class LyricsSearchActivity extends Activity {
     }
 
     private void addSrcChip(String label, final String key) {
-        TextView chip = new TextView(this);
+        GlassTextView chip = new GlassTextView(this);
         float den = getResources().getDisplayMetrics().density;
         android.widget.LinearLayout.LayoutParams lp =
                 new android.widget.LinearLayout.LayoutParams(
@@ -128,10 +130,15 @@ public class LyricsSearchActivity extends Activity {
         chip.setOnClickListener(v -> { Haptics.tick(this); srcFilter = key; styleSrcChips(); applyFilter(); });
         llSrcFilter.addView(chip);
         styleChip(chip, key.equals(srcFilter));
+        GlassTheme.bindWithBackdrop(chip, GlassTheme.activityBackdrop(this));
+        styleChip(chip, key.equals(srcFilter));
     }
 
     private void styleChip(TextView chip, boolean on) {
-        if (on) {
+        if (chip instanceof GlassTextView && ((GlassTextView) chip).isLensOn()) {
+            chip.setTextColor(ThemeUtil.color(this, on ? R.attr.gAccent : R.attr.gTextPri));
+            chip.setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+        } else if (on) {
             chip.setBackground(ThemeUtil.accentGradient(this, 15));
             chip.setTextColor(ThemeUtil.color(this, R.attr.gOnAccent));
             chip.setTypeface(null, android.graphics.Typeface.BOLD);

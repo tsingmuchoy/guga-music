@@ -14,6 +14,7 @@ import android.view.ContextThemeWrapper;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
+import android.widget.AbsListView;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.concurrent.atomic.AtomicReference;
@@ -37,11 +38,12 @@ public final class GlassRegressionTest extends Instrumentation {
             onMainChecked(this::testVivoLyricsExtras);
             testPlaybackGlass();
             if (Build.VERSION.SDK_INT >= 33) testScrollingGlass();
+            testAddedGlassSurfaces();
             testThemePicker();
             // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
             //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
             for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
-            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, shader, playback lyrics, scrolling glass (API 33+), theme picker, theme screenshots\n");
+            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, shader, playback lyrics, scrolling glass, queue edge and glass coverage, theme picker, theme screenshots\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "FAIL: " + android.util.Log.getStackTraceString(error));
@@ -322,6 +324,9 @@ public final class GlassRegressionTest extends Instrumentation {
             activity = startActivitySync(intent);
             android.widget.ListView list = activity.findViewById(R.id.lvLyrics);
             View follow = activity.findViewById(R.id.btnFollowLyrics);
+            Activity lyrics = activity;
+            onMainChecked(() -> check(((GlassLensHost) follow).isLensOn() == GlassTheme.isLensActive(lyrics),
+                    "follow button did not get the themed lens"));
             expectOnMain(() -> list.getCount() == 25 && list.getHeight() > 100, "initial lyrics did not load");
             onMainChecked(() -> {
                 check(follow.getVisibility() == View.GONE, "follow button shown before a manual scroll");
@@ -405,8 +410,118 @@ public final class GlassRegressionTest extends Instrumentation {
             try (FileOutputStream out = new FileOutputStream(new File(directory, "player-rainbow.png"))) {
                 screenshot.compress(Bitmap.CompressFormat.PNG, 100, out);
             } finally { screenshot.recycle(); }
+            if (live) checkExpandedQueueGlass(activity, queue);
         } finally {
             // 恢复原始 key，不能用 setTheme() 先迁移掉后续用例正在测试的旧主题 ID。
+            runOnMainSync(() -> {
+                activity.finish();
+                android.content.SharedPreferences.Editor edit = ui.edit();
+                if (previousTheme == null) edit.remove("theme_id");
+                else edit.putString("theme_id", previousTheme);
+                edit.apply();
+            });
+            waitForIdleSync();
+        }
+    }
+
+    private void checkExpandedQueueGlass(Activity activity, GlassLinearLayout queue) throws Exception {
+        android.widget.ListView list = activity.findViewById(R.id.lvQueue);
+        View handle = activity.findViewById(R.id.llSheetHead);
+        float density = activity.getResources().getDisplayMetrics().density;
+        java.lang.reflect.Field field = PlayerActivity.class.getDeclaredField("queueEdgeFlow");
+        field.setAccessible(true);
+        GlassEdgeFlow flow = (GlassEdgeFlow) field.get(activity);
+        check(flow != null, "queue edge effect was not bound");
+        onMainChecked(() -> {
+            activity.findViewById(R.id.tvQueueEmpty).setVisibility(View.GONE);
+            list.setVisibility(View.VISIBLE);
+            list.setAdapter(new android.widget.BaseAdapter() {
+                @Override public int getCount() { return 24; }
+                @Override public Object getItem(int i) { return i; }
+                @Override public long getItemId(int i) { return i; }
+                @Override public View getView(int pos, View old, ViewGroup parent) {
+                    GlassScrollFixture row = old instanceof GlassScrollFixture
+                            ? (GlassScrollFixture) old : new GlassScrollFixture(activity);
+                    row.position = pos;
+                    row.edgePattern = true;
+                    row.invalidate();
+                    row.setLayoutParams(new AbsListView.LayoutParams(-1, (int)(56 * density)));
+                    return row;
+                }
+            });
+            long now = android.os.SystemClock.uptimeMillis();
+            sendTouch(handle, now, now, android.view.MotionEvent.ACTION_DOWN, 10, 4);
+            sendTouch(handle, now, now + 60, android.view.MotionEvent.ACTION_UP, 10, 4);
+        });
+        expectOnMain(() -> queue.isLensOn() && flow.isApplied() && list.getChildCount() > 3,
+                "expanded queue did not enable glass and list-edge bend");
+        Thread.sleep(320);
+        int[] pos = new int[2], wh = new int[2];
+        runOnMainSync(() -> {
+            list.getLocationOnScreen(pos);
+            wh[0] = list.getWidth(); wh[1] = list.getHeight();
+            flow.setEnabled(false);
+        });
+        Thread.sleep(260);
+        Bitmap plain = getUiAutomation().takeScreenshot();
+        Bitmap bent = null, moved = null;
+        try {
+            runOnMainSync(() -> flow.setEnabled(true));
+            Thread.sleep(300);
+            bent = getUiAutomation().takeScreenshot();
+            check(plain != null && bent != null, "queue glass frames missing");
+            float edge = colorDelta(plain, bent, pos[0] + wh[0] / 4, pos[1] + 1,
+                    wh[0] / 2, Math.max(2, (int)(6 * density)));
+            float center = colorDelta(plain, bent, pos[0] + wh[0] / 4, pos[1] + wh[1] / 2,
+                    wh[0] / 2, Math.max(2, (int)(6 * density)));
+            check(edge > 4f && center < 3f, "queue edge not localized: " + edge + " vs center " + center);
+            runOnMainSync(() -> list.scrollListBy((int)(23 * density)));
+            Thread.sleep(340);
+            moved = getUiAutomation().takeScreenshot();
+            check(moved != null && colorDelta(bent, moved, pos[0] + wh[0] / 4, pos[1] + 2,
+                    wh[0] / 2, (int)(14 * density)) > 8f, "queue scrolling did not refresh refraction");
+            check(flow.isApplied(), "queue lost its refraction while scrolling");
+            saveGlassFrame(activity, "queue-glass-before-scroll", bent);
+            saveGlassFrame(activity, "queue-glass-after-scroll", moved);
+        } finally {
+            if (plain != null) plain.recycle();
+            if (bent != null) bent.recycle();
+            if (moved != null) moved.recycle();
+        }
+    }
+
+    private static float colorDelta(Bitmap a, Bitmap b, int x0, int y0, int width, int height) {
+        int count = 0, diff = 0;
+        for (int y = y0; y < y0 + height && y < a.getHeight(); y++) {
+            for (int x = x0; x < x0 + width && x < a.getWidth(); x += 3) {
+                int aa = a.getPixel(x, y), bb = b.getPixel(x, y);
+                diff += Math.abs(Color.red(aa) - Color.red(bb)) + Math.abs(Color.green(aa) - Color.green(bb))
+                        + Math.abs(Color.blue(aa) - Color.blue(bb));
+                count += 3;
+            }
+        }
+        return count == 0 ? 0 : (float) diff / count;
+    }
+
+    private void testAddedGlassSurfaces() throws Exception {
+        Context context = getTargetContext();
+        android.content.SharedPreferences ui = context.getSharedPreferences("ui", Context.MODE_PRIVATE);
+        String previousTheme = ui.getString("theme_id", null);
+        ThemeUtil.setTheme(context, "rainbow");
+        Intent i = new Intent(context, PlaylistImportActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Activity activity = startActivitySync(i);
+        try {
+            onMainChecked(() -> {
+                ViewGroup chips = activity.findViewById(R.id.llPlatforms);
+                check(chips.getChildCount() > 0, "import chips were not created");
+                for (int n = 0; n < chips.getChildCount(); n++) {
+                    View chip = chips.getChildAt(n);
+                    check(chip instanceof GlassLensHost, "import chip missing glass host");
+                    check(((GlassLensHost) chip).isLensOn() == GlassTheme.isLensActive(activity),
+                            "dynamic import chip did not get its glass");
+                }
+            });
+        } finally {
             runOnMainSync(() -> {
                 activity.finish();
                 android.content.SharedPreferences.Editor edit = ui.edit();
@@ -532,10 +647,15 @@ public final class GlassRegressionTest extends Instrumentation {
         private static final int[] COLORS = {0xff254060, 0xffb66335, 0xff1a827a, 0xff68488b};
         private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         int position;
+        boolean edgePattern;
         GlassScrollFixture(Context context) { super(context); }
         @Override protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
             c.drawColor(COLORS[position % COLORS.length]);
+            if (edgePattern) {
+                paint.setColor(0xffffeb9e);
+                c.drawRect(0, 0, w, h * .075f, paint);
+            }
             paint.setColor(COLORS[(position + 1) % COLORS.length]);
             c.drawRect(0, h * .45f, w, h * .70f, paint);
             paint.setColor(0xfff5d3a4);

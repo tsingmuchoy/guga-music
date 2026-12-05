@@ -151,7 +151,7 @@ handleIntent(it);
 private void buildChips() {
 for (int i = 0; i < chipLabels.length; i++) {
 final String p = chipPlatforms[i];
-TextView chip = new TextView(this);
+GlassTextView chip = new GlassTextView(this);
 chip.setText(chipLabels[i]);
 chip.setTextSize(12.5f);
 chip.setPadding(dp(13), dp(6), dp(13), dp(6));
@@ -169,6 +169,12 @@ chips.add(chip);
 llPlatforms.addView(chip);
 }
 styleChips();
+GlassTheme.bindActivity(this);
+styleChips();
+if (GlassTheme.isLensActive(this) && llPlatforms.getParent() instanceof View) {
+View scroller = (View) llPlatforms.getParent();
+scroller.setOnScrollChangeListener((v, x, y, ox, oy) -> GlassTheme.invalidateGlass(llPlatforms));
+}
 }
 
 private void styleChips() {
@@ -176,7 +182,10 @@ for (int i = 0; i < chips.size(); i++) {
 boolean sel = chipPlatforms[i] == null ? selectedPlatform == null
 : chipPlatforms[i].equals(selectedPlatform);
 TextView chip = chips.get(i);
-if (sel) {
+if (chip instanceof GlassTextView && ((GlassTextView) chip).isLensOn()) {
+chip.setTextColor(ThemeUtil.color(this, sel ? R.attr.gAccent : R.attr.gTextPri));
+chip.setTypeface(null, sel ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+} else if (sel) {
 chip.setBackground(ThemeUtil.accentGradient(this, 15));
 chip.setTextColor(ThemeUtil.color(this, R.attr.gOnAccent));
 } else {

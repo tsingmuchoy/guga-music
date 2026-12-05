@@ -106,7 +106,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         controls.setCornerDp(32f);
         controls.setLensFrost(0.32f);
         GlassLinearLayout queueSheet = findViewById(R.id.llQueueSheet);
-        queueSheet.setLensFrost(0.95f);
+        queueSheet.setLensFrost(0.73f);
         GlassTheme.bindActivity(this);
         ivCover = findViewById(R.id.ivCover);
         ImageView ivBackdrop = findViewById(R.id.ivBackdrop);
@@ -291,6 +291,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
 
     // ---------------- 播放队列上滑面板 ----------------
     private View llQueueSheet, llSheetHead;
+    private GlassEdgeFlow queueEdgeFlow;
     private android.graphics.Bitmap sheetBlurBmp;
     private boolean sheetTouchActive;
     private final Runnable blurTask = new Runnable() {
@@ -350,6 +351,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
             }
             return false;
         });
+        if (GlassTheme.isLensActive(this)) queueEdgeFlow = new GlassEdgeFlow(lvQueue);
         lvQueue.setOnTouchListener((v, e) -> sheetListTouch(e));
     }
 
@@ -417,6 +419,9 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         boolean willExpand = target == sheetMaxH;
         if (willExpand != sheetExpanded) Haptics.tick(this);
         sheetExpanded = willExpand;
+        if (queueEdgeFlow != null) {
+            queueEdgeFlow.setEnabled(willExpand && ((GlassLensHost) llQueueSheet).isLensOn());
+        }
         if (sheetAnim != null) sheetAnim.cancel();
         if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
             setSheetHeight(target);

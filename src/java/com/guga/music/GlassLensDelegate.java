@@ -68,16 +68,16 @@ public class GlassLensDelegate {
             if (on && backdropSource == backdrop) return; // 幂等：重复绑定不再重建
             float d = host.getResources().getDisplayMetrics().density;
             boolean clear = ThemeUtil.intAttr(host.getContext(), R.attr.gGlassMode, 0) == 1;
-            // 底部两条悬浮玻璃有连续滚过的图文；给它们宽一些的曲面，
-            // 搜索框、小芯片和文字密集的队列卡维持清晰、较轻的折射。
-            boolean scrollingBackdrop = host instanceof GlassBarLayout;
-            float blurDp = (clear ? 2.3f : 3.0f) + 2.6f * frost;
+            // 所有玻璃都用平滑弧面；大面板有更宽的弧边，小芯片由短边自动限制。
+            float bevelDp = host instanceof GlassBarLayout ? 14f
+                    : (host instanceof GlassLinearLayout || host instanceof GlassScrollView) ? 20f : 12f;
+            float blurDp = (clear ? 1.8f : 2.35f) + 2.1f * frost;
             sampleMarginPx = (int) ((blurDp * 2.6f + 3f) * d + 0.5f);
             LiquidGlassLens l = new LiquidGlassLens(
                     cornerDp * d,
-                    (scrollingBackdrop ? 14f : 9f) * d,
-                    (scrollingBackdrop ? 7.7f : clear ? 4.5f : 4.0f) * d,
-                    scrollingBackdrop ? -1f : 1.5f, // 负值用平滑曲面剖面
+                    bevelDp * d,
+                    bevelDp * 0.55f * d,           // 不让采样折回叠影，宽边缘上仍能看见折曲
+                    -1f,                           // 平滑曲面剖面
                     0f,                           // 不拆成 RGB 边纹，也少两个纹理采样
                     blurDp * d,
                     clear ? 0.57f : 0.54f,
@@ -85,7 +85,7 @@ public class GlassLensDelegate {
                     6f * d, 1.04f);
             l.setTint(tintArgb);
             l.setSurfaceColor(ThemeUtil.color(host.getContext(), R.attr.gSurface));
-            l.setFrost(frost * 0.125f);
+            l.setFrost(frost * 0.105f);
             if (!l.prepare()) {
                 revert(host);
                 return;
@@ -123,11 +123,15 @@ public class GlassLensDelegate {
             revert(host);
             return false;
         }
+        int save = canvas.save();
         try {
+            // 编辑框和日志面板可滚动；玻璃固定在视口，而不是随它自己的文字一起移走。
+            canvas.translate(host.getScrollX(), host.getScrollY());
             if (lens.draw(canvas, host, backdropSource, sampleMarginPx)) return true;
         } catch (RuntimeException e) {
-            // 录制重入等运行时异常绝不能炸掉整个 Activity：回退到主题级样式
-            //（旧问题里“点进去又退回主页面”就是绘制异常一路崩到进程被杀）
+            // 设备的硬件效果不可用时保留静态背景。
+        } finally {
+            canvas.restoreToCount(save);
         }
         revert(host);
         return false;
