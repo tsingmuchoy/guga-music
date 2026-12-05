@@ -318,6 +318,7 @@ public class PlayerService extends Service {
         initSession();
         // 歌词匹配到原歌名/歌手后（含手动锁定/换一版/解锁）：通知栏、媒体会话与悬浮岛即时跟着换
         Lyrics.setSongInfoListener(bvid -> refreshSongInfo(bvid));
+        Lyrics.setEditListener(this::refreshVivoLyrics);
 
         createChannel();
         startForegroundCompat(buildNotification("Apollo", "点一首歌开始听吧"));
@@ -524,16 +525,15 @@ public class PlayerService extends Service {
         try { return prepared ? mp.getDuration() : 0; } catch (Exception e) { return 0; }
     }
     public void seekTo(int ms) {
-        // 拖动进度后当前行可能直接跨了十几行，必须按下标强制重算一次；
-        // 置 -2 是为了让 tickVivoLyrics 的「行号没变就不发」判定不成立
+        // seekTo 可能异步完成：用目标位置立即更新面板，而不是读到跳转前的进度。
         if (flacActive && flac != null) {
             flac.seekTo(ms); publishState();
-            vivoLrcIdx = -2; tickVivoLyrics();
+            publishVivoLyrics(ms);
             return;
         }
         if (prepared) {
             mp.seekTo(ms); publishState();
-            vivoLrcIdx = -2; tickVivoLyrics();
+            publishVivoLyrics(ms);
         }
     }
 
@@ -1373,6 +1373,8 @@ public class PlayerService extends Service {
     private String vivoLrcText = "";
     /** 上次发布的当前行下标；-2 表示「还没发布过 / 需要强制重发」 */
     private int vivoLrcIdx = -2;
+    private int vivoLrcTextOffset;
+    private long vivoLrcLoadSequence;
     /** 帧序号：MediaSessionRecord.setExtras 只在 Bundle 内容有差异时才回调客户端，
      *  同一行重复下发必须靠这个字段制造差异，否则第二次起会被框架吞掉 */
     private long vivoLrcSeq;
@@ -1527,44 +1529,76 @@ public class PlayerService extends Service {
      *  刻意不读 status_lyrics 开关：那个开关管的是悬浮在状态栏上的自绘歌词，而媒体面板的
      *  歌词只要在播放就该有，不该被它连带关掉。 */
     private void loadVivoLyrics(final Track t) {
-        if (t == null || t.bvid == null) {
-            vivoLrcLines = null; vivoLrcBvid = null; vivoLrcText = ""; vivoLrcIdx = -2;
-            publishVivoLyrics();
-            return;
-        }
-        final String bv = t.bvid;
-        if (bv.equals(vivoLrcBvid)) { publishVivoLyrics(); return; }   // 这首歌的歌词已经在手里
-        // 先清空并下发一次空歌词：否则新歌开头那几秒，面板还在显示上一首的最后一行
-        vivoLrcLines = null; vivoLrcBvid = null; vivoLrcText = ""; vivoLrcIdx = -2;
-        publishVivoLyrics();
-        if (bv.equals(vivoLrcLoadingBvid)) return;                     // 同一首正在取，别重复排
+        final String bv = t == null ? null : t.bvid;
+        if (bv != null && bv.equals(vivoLrcBvid)) { publishVivoLyrics(); return; }
+        if (bv != null && bv.equals(vivoLrcLoadingBvid)) return;
+        // 先清空并下发一次空歌词：否则新歌开头会显示上一首的尾句。
+        final long sequence = ++vivoLrcLoadSequence;
         vivoLrcLoadingBvid = bv;
-        Lyrics.fetchFor(this, t, api, r -> watchdog.post(() -> {
-            if (bv.equals(vivoLrcLoadingBvid)) vivoLrcLoadingBvid = null;
+        setVivoLyrics(null, null);
+        if (bv == null) return;
+        // fetchFor 的回调已在主线程；世代检查也拦下同曲手动换词前的旧回调。
+        Lyrics.fetchFor(this, t, api, r -> {
+            if (sequence != vivoLrcLoadSequence) return;
+            vivoLrcLoadingBvid = null;
             Track cur = current();
-            if (cur == null || !bv.equals(cur.bvid)) return;           // 取词期间已切走，丢弃过期结果
-            vivoLrcBvid = bv;
-            vivoLrcLines = (r != null && r.has()) ? r.lines : null;
-            // 偏移直接烙进文本：面板按时间轴滚动，若只在本 App 侧偏移，面板会一直错行
-            vivoLrcText = vivoLrcLines == null ? "" : Lyrics.toLrc(vivoLrcLines, Lyrics.offsetOf(this, bv));
-            vivoLrcIdx = -2;                                           // 强制重算首行
-            publishVivoLyrics();
+            if (cur == null || !bv.equals(cur.bvid)) return;
+            setVivoLyrics(bv, r);
             Diag.log(this, vivoLrcLines == null
                     ? "🎤 面板歌词：本曲没匹配到歌词"
-                    : "🎤 面板歌词：已下发 " + vivoLrcLines.size() + " 行（" + (r == null ? "?" : r.source) + "）");
-        }));
+                    : "🎤 面板歌词：已下发 " + vivoLrcLines.size() + " 行（" + r.source + "）");
+        });
+    }
+
+    private void refreshVivoLyrics(String bvid, Lyrics.Result replacement) {
+        Track t = current();
+        if (t == null || !bvid.equals(t.bvid)) return;
+        ++vivoLrcLoadSequence;
+        vivoLrcLoadingBvid = null;
+        if (replacement != null) {
+            setVivoLyrics(bvid, replacement);
+        } else {
+            vivoLrcBvid = null;
+            loadVivoLyrics(t);
+        }
+    }
+
+    private void setVivoLyrics(String bvid, Lyrics.Result r) {
+        vivoLrcBvid = bvid;
+        vivoLrcLines = r != null && r.has() ? r.lines : null;
+        vivoLrcTextOffset = Lyrics.offsetOf(this, bvid);
+        vivoLrcText = Lyrics.toLrc(vivoLrcLines, vivoLrcTextOffset);
+        publishVivoLyrics();
+    }
+
+    private java.util.List<Lyrics.Line> currentVivoLrcLines() {
+        Track t = current();
+        return t != null && t.bvid != null && t.bvid.equals(vivoLrcBvid) ? vivoLrcLines : null;
     }
 
     /** 把歌词打进会话 extras。整份 LRC 给能自己滚动的面板，当前行与下标给只认单行的实现，
      *  同一帧里都给到，对方挑能用的那个。 */
-    private void publishVivoLyrics() {
+    private void publishVivoLyrics() { publishVivoLyrics(getPosition()); }
+
+    private void publishVivoLyrics(long position) {
         if (session == null) return;
         try {
-            String cur = currentVivoLrcLine();   // 顺手把 vivoLrcIdx 更新到当前行
+            java.util.List<Lyrics.Line> lines = currentVivoLrcLines();
+            if (lines == null) {
+                vivoLrcIdx = -1;
+            } else {
+                int offset = Lyrics.offsetOf(this, vivoLrcBvid);
+                if (offset != vivoLrcTextOffset) {
+                    vivoLrcTextOffset = offset;
+                    vivoLrcText = Lyrics.toLrc(lines, offset);
+                }
+                // 允许负位置：零秒歌词设置正偏移后，不能在开头提前显示。
+                vivoLrcIdx = Lyrics.indexAt(lines, Math.max(0L, position) - offset);
+            }
             Bundle b = new Bundle();
             b.putString(VIVO_KEY_LRC_ACTION, VIVO_LRC_ACTION_CHANGE);
-            b.putString(VIVO_KEY_LRC_TEXT, vivoLrcText == null ? "" : vivoLrcText);
-            b.putString(VIVO_KEY_LRC_CURRENT, cur);
+            b.putString(VIVO_KEY_LRC_TEXT, lines == null ? "" : vivoLrcText);
+            b.putString(VIVO_KEY_LRC_CURRENT, vivoLrcIdx < 0 ? "" : lines.get(vivoLrcIdx).text);
             b.putInt(VIVO_KEY_LRC_INDEX, vivoLrcIdx);
             // 与 metadata 的 MEDIA_ID 同口径：面板靠它确认"这份歌词属于当前这首歌"
             b.putString(VIVO_KEY_LRC_ID, VivoMusicBrowserService.LIST_CURRENT + ":" + Math.max(0, index));
@@ -1574,29 +1608,14 @@ public class PlayerService extends Service {
         } catch (Exception ignored) {}
     }
 
-    /** 按当前播放位置算歌词行，并把行号记进 vivoLrcIdx。没有歌词、或还没唱到第一行时返回空串
-     *  （此时面板显示空行而不是第一句——刚开播就显示第一句会和实际进度对不上）。 */
-    private String currentVivoLrcLine() {
-        java.util.List<Lyrics.Line> ls = vivoLrcLines;
-        Track t = current();
-        if (ls == null || ls.isEmpty() || t == null || t.bvid == null) { vivoLrcIdx = -1; return ""; }
-        long pos = getPosition() - Lyrics.offsetOf(this, t.bvid);   // 偏移与歌词页/状态栏同口径
-        int i = Lyrics.indexAt(ls, Math.max(0L, pos));
-        vivoLrcIdx = i;
-        return i >= 0 && i < ls.size() ? ls.get(i).text : "";
-    }
-
-    /** 每秒跟随播放进度调用：只在当前行变化时才重发。若每帧都 setExtras，等于每秒一次
-     *  Binder 事务，既费电又可能被框架节流。 */
+    /** 每秒跟随播放进度；行或偏移未变，不发送重复的 Binder 消息。 */
     private void tickVivoLyrics() {
-        java.util.List<Lyrics.Line> ls = vivoLrcLines;
-        if (ls == null || ls.isEmpty() || session == null) return;
-        Track t = current();
-        if (t == null || t.bvid == null) return;
-        long pos = getPosition() - Lyrics.offsetOf(this, t.bvid);
-        int i = Lyrics.indexAt(ls, Math.max(0L, pos));
-        if (i == vivoLrcIdx) return;   // 行没变，不发
-        publishVivoLyrics();
+        java.util.List<Lyrics.Line> lines = currentVivoLrcLines();
+        if (lines == null || session == null) return;
+        int offset = Lyrics.offsetOf(this, vivoLrcBvid);
+        int position = getPosition();
+        if (offset == vivoLrcTextOffset && Lyrics.indexAt(lines, Math.max(0L, position) - offset) == vivoLrcIdx) return;
+        publishVivoLyrics(position);
     }
 
     /** 会话重建/面板刚连上时补推一次：对端连接时不一定会主动 getExtras()，
@@ -2284,6 +2303,8 @@ public class PlayerService extends Service {
         cancelWatchdog();
         listeners.clear();
         Lyrics.setSongInfoListener(null);
+        Lyrics.setEditListener(null);
+        ++vivoLrcLoadSequence;
         // 面板歌词缓存跟着服务走：不清会留着一份已销毁服务的歌词行，下次重建时先显示旧词
         vivoLrcLines = null;
         vivoLrcBvid = null;

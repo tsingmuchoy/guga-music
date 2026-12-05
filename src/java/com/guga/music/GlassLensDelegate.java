@@ -25,6 +25,8 @@ public class GlassLensDelegate {
     private Drawable savedBackground;
     private float cornerDp;
     private int tintArgb;
+    private float frost;
+    private int sampleMarginPx;
     private View rimView;
     private int savedRimVisibility;
     private ViewOutlineProvider savedOutlineProvider;
@@ -35,6 +37,11 @@ public class GlassLensDelegate {
 
     public void setCornerDp(float dp) {
         cornerDp = dp;
+    }
+
+    /** 封面背景用更宽的模糊和主题底衬，不靠更亮的边线来分出层次。 */
+    void setFrost(float amount) {
+        frost = amount;
     }
 
     /** 仅底栏使用：透镜自带高光时隐藏原 bg_glass_rim 覆盖层 */
@@ -60,23 +67,22 @@ public class GlassLensDelegate {
         if (enable && Build.VERSION.SDK_INT >= 33 && backdrop != null && backdrop != host) {
             if (on && backdropSource == backdrop) return; // 幂等：重复绑定不再重建
             float d = host.getResources().getDisplayMetrics().density;
-            // Liquid Glass 变体（Apple HIG：regular / clear）。default 0=regular：
-            // 模糊更足、底衬更暗，保证文字与控件可读；1=clear：底衬更透、折射与高光更强，
-            // 只应在盖着封面/视频这类视觉丰富内容时使用。
             boolean clear = ThemeUtil.intAttr(host.getContext(), R.attr.gGlassMode, 0) == 1;
+            float blurDp = (clear ? 3.5f : 5f) + 4f * frost;
+            sampleMarginPx = (int) ((blurDp * 2.6f + 3f) * d + 0.5f);
             LiquidGlassLens l = new LiquidGlassLens(
-                    cornerDp * d, // 圆角（着色器内还会钳制到半高以内，药丸芯片自动成全圆角）
-                    8f * d,       // 斜面厚度
-                    (clear ? 5.5f : 4f) * d,  // 折射量：clear 更强，边缘弯折更明显
-                    2.0f,         // 逆幂衰减：弯折压在最外几个像素
-                    clear ? 0.22f : 0.16f,    // 色散：clear 略强，仍避免彩色硬边
-                    (clear ? 2.5f : 4f) * d,  // 底衬模糊：clear 更清透，让内容透出来
-                    clear ? 0.92f : 0.72f,    // 高光强度：clear 更亮
-                    -0.5f, -0.866f, // 光源方向（左上）；liquid 主题会用它做一次扫光过渡
-                    6f * d,       // 辉光带宽上限
-                    1.08f);       // 保留主题色，避免光晕过饱和
+                    cornerDp * d,
+                    9f * d,                       // 宽斜面，折射自然过渡
+                    (clear ? 3.4f : 2.7f) * d,    // 减小边缘的色块压缩
+                    1.2f,                         // 不把折射集中在最外一像素
+                    0f,                           // 不拆成 RGB 边纹，也少两个纹理采样
+                    blurDp * d,
+                    clear ? 0.26f : 0.22f,
+                    -0.5f, -0.866f,
+                    6f * d, 1.04f);
             l.setTint(tintArgb);
             l.setSurfaceColor(ThemeUtil.color(host.getContext(), R.attr.gSurface));
+            l.setFrost(frost * 0.27f);
             if (!l.prepare()) {
                 revert(host);
                 return;
@@ -84,8 +90,6 @@ public class GlassLensDelegate {
             if (lens != null) lens.release();
             lens = l;
             backdropSource = backdrop;
-            // 登记到 GlassTheme：光源扫光要能统一驱动这一批透镜
-            GlassTheme.track(host, l);
             if (!on) {
                 savedBackground = host.getBackground();
                 savedOutlineProvider = host.getOutlineProvider();
@@ -116,9 +120,8 @@ public class GlassLensDelegate {
             revert(host);
             return false;
         }
-        float d = host.getResources().getDisplayMetrics().density;
         try {
-            if (lens.draw(canvas, host, backdropSource, (int) (16f * d + 0.5f))) return true;
+            if (lens.draw(canvas, host, backdropSource, sampleMarginPx)) return true;
         } catch (RuntimeException e) {
             // 录制重入等运行时异常绝不能炸掉整个 Activity：回退到主题级样式
             //（旧问题里“点进去又退回主页面”就是绘制异常一路崩到进程被杀）
@@ -131,8 +134,6 @@ public class GlassLensDelegate {
     public void revert(View host) {
         if (!on && lens == null) return;
         on = false;
-        // 先从光源驱动里摘掉，再释放透镜：否则扫光动画可能拿到已 release 的实例
-        GlassTheme.untrack(host);
         if (lens != null) {
             lens.release();
             lens = null;

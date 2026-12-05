@@ -268,6 +268,18 @@ if (l == null) return;
 try { l.onSongInfoChanged(bvid); } catch (Exception ignored) {}
 });
 }
+/** 用户显式换词，与自动匹配的歌名更新分开，避免外部面板反复触发取词。 */
+interface EditListener { void onLyricsEdited(String bvid, Result result); }
+private static volatile EditListener editListener;
+static void setEditListener(EditListener l) { editListener = l; }
+private static void fireLyricsEdit(String bvid, Result result) {
+EditListener l = editListener;
+if (l == null || bvid == null) return;
+new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+if (editListener == l) l.onLyricsEdited(bvid, result);
+});
+}
+
 private static boolean sameStr(String a, String b) { return a == null ? b == null : a.equals(b); }
 /** 记录自动匹配的歌曲信息（歌名空时清除，显示层回落到视频标题）；值真变了才通知外部刷新 */
 private static void recordAutoSong(String bvid, String name, String artist) {
@@ -499,6 +511,7 @@ new File(dir, track.bvid + ".lrc").delete();
 new File(dir, track.bvid + ".none").delete();
 } catch (Exception ignored) {}
 Result r = fetchSync(app, track, api);
+if (r != null && r.has()) fireLyricsEdit(track.bvid, r);
 new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> cb.onResult(r));
 });
 }
@@ -819,13 +832,15 @@ return p == null ? null : p.lrc;
 public static boolean applyManual(Context ctx, String bvid, MCand c, LrcPack pack) {
 if (pack == null || pack.lrc == null || parseLrc(pack.lrc).size() < 5) return false;
 String label = srcLabel(c.src) + "（手动）";
+final Result applied;
 try {
 File dir = new File(ctx.getFilesDir(), "lyrics_v5");
 if (!dir.exists()) dir.mkdirs();
 File cache = new File(dir, bvid + ".lrc");
-if (acceptPack(cache, pack, label) == null) return false;
+applied = acceptPack(cache, pack, label);
+if (applied == null) return false;
 new File(dir, bvid + ".none").delete();
-} catch (Exception ignored) {}
+} catch (Exception ignored) { return false; }
 LyricsDb.Bind b = new LyricsDb.Bind();
 b.src = c.src; b.ref = c.ref; b.name = c.name; b.artist = c.artist; b.durMs = c.durMs; b.label = label;
 b.cover = c.cover;
@@ -833,6 +848,7 @@ LyricsDb.bind(ctx, bvid, b);
 COVER_MEM.remove(bvid);
 ctx.getSharedPreferences("lyrics_alt", Context.MODE_PRIVATE).edit().remove("alt_" + bvid).apply();
 fireSongInfo(bvid);   // 手动锁定改了歌名/歌手：通知栏与媒体会话即时跟上
+fireLyricsEdit(bvid, applied);
 return true;
 }
 
@@ -860,6 +876,8 @@ new File(dir, bvid + ".lrc").delete();
 new File(dir, bvid + ".none").delete();
 } catch (Exception ignored) {}
 fireSongInfo(bvid);   // 解锁后回落到视频信息/自动匹配，通知栏同步刷新
+INFLIGHT.remove(bvid);
+fireLyricsEdit(bvid, null);
 }
 
 /** 这首歌的歌词是否被手动锁定 */
