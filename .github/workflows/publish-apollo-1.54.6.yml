@@ -1,0 +1,61 @@
+name: Publish Apollo v1.54.6
+on:
+  push:
+    branches: [release/apollo-v1.54.6]
+permissions:
+  contents: write
+concurrency:
+  group: apollo-official-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v1.54.6
+      PREVIOUS: v1.54.5
+      SOURCE: c1dfeaf953f3b7644a8264f5565151359b8aaa5e
+      SOURCE_TREE: 8796d4e1e7b6652164e506f012131806fe79f389
+      APK_FILE: release-apollo/guga-music-v1.54.6.apk
+      SHA: 0809793a9c8f8ed748961e22a455c3ff99370aaa61cf1d3507a3acd18d1823f5
+      CERT: 11ac33be2fc38688110606e2a56afc975209573af23aea7c3e93489fed50f6c8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Verify source and signed package
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$SOURCE"
+          test "$(git rev-parse "$SOURCE^{tree}")" = "$SOURCE_TREE"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$SOURCE"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$PREVIOUS"
+          if gh release view "$TAG" >/dev/null 2>&1; then exit 1; fi
+          test "$(wc -c < "$APK_FILE")" -eq 388809
+          test "$(sha256sum "$APK_FILE" | cut -d' ' -f1)" = "$SHA"
+          (cd release-apollo && sha256sum -c SHA256SUMS)
+          sdkmanager 'build-tools;37.0.0'
+          bt="$ANDROID_HOME/build-tools/37.0.0"
+          "$bt/zipalign" -c 4 "$APK_FILE"
+          "$bt/apksigner" verify --min-sdk-version 27 --print-certs "$APK_FILE" > /tmp/apollo-cert
+          grep -F "certificate SHA-256 digest: $CERT" /tmp/apollo-cert
+          "$bt/aapt2" dump badging "$APK_FILE" > /tmp/apollo-badging
+          grep -F "package: name='com.guga.music' versionCode='166' versionName='1.54.6'" /tmp/apollo-badging
+          grep -Fx "minSdkVersion:'27'" /tmp/apollo-badging
+      - name: Publish to GitHub Releases
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$SOURCE"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$PREVIOUS"
+          gh release create "$TAG" "$APK_FILE" release-apollo/SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --latest --title "Apollo v1.54.6 · 柔化玻璃与 vivo 歌词" --notes-file release-apollo/notes.md
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > /tmp/apollo-latest
+          jq -e --arg tag "$TAG" --arg apk "$(basename "$APK_FILE")" --arg digest "sha256:$SHA" '.tag_name==$tag and .draft==false and .prerelease==false and any(.assets[]; .name==$apk and .size==388809 and .digest==$digest)' /tmp/apollo-latest
