@@ -33,7 +33,11 @@ adb install -r app-v1.53.0-dev.apk
 adb install -r "$OUT/test-aligned.apk"
 # instrumentation 失败时 am 自己的退出码可能是非 0；这里不断言，改用日志里的 PASS/FAIL
 # 判据（workflow 另有一个 step 按日志判定），保证无论成败都能收集截图与 logcat。
-adb shell am instrument -w com.guga.music.tests/com.guga.music.GlassRegressionTest 2>&1 | tee "$OUT/android-test.log" || true
+if [[ "$OSTYPE" == linux* ]] && command -v timeout >/dev/null; then
+  timeout 110s adb shell am instrument -w com.guga.music.tests/com.guga.music.GlassRegressionTest     2>&1 | tee "$OUT/android-test.log" || true
+else
+  adb shell am instrument -w com.guga.music.tests/com.guga.music.GlassRegressionTest     2>&1 | tee "$OUT/android-test.log" || true
+fi
 mkdir -p "$OUT/screenshots"
 # 测试在截图表单前就失败时，设备上的 glass-preview 目录根本不会建出来。
 # 先探测再拉，否则 adb 会打 "failed to stat remote object ... No such file or directory"，

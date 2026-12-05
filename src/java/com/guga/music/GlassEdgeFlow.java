@@ -9,7 +9,7 @@ import android.view.View;
 final class GlassEdgeFlow {
     private static final String CURVE =
             "uniform shader inputTex;\n" +
-            "uniform float height, bevel, shift;\n" +
+            "uniform float height; uniform float bevel; uniform float shift;\n" +
             "half4 main(float2 p) {\n" +
             "  float top = 1.0 - smoothstep(0.0, bevel, p.y);\n" +
             "  float bottom = 1.0 - smoothstep(0.0, bevel, height - p.y);\n" +

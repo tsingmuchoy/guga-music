@@ -411,6 +411,10 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
             lp.height = h;
             llQueueSheet.setLayoutParams(lp);
         }
+        if (queueEdgeFlow != null) {
+            // 只在展开后折曲内部滚动列表；拉伸期间不为每个中间高度重建第二层效果。
+            queueEdgeFlow.setEnabled(sheetExpanded && h == sheetMaxH && ((GlassLensHost) llQueueSheet).isLensOn());
+        }
         // 队列面板高度在变（拖拽/动画）：透镜需重录底衬
         llQueueSheet.invalidate();
     }
@@ -419,9 +423,6 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         boolean willExpand = target == sheetMaxH;
         if (willExpand != sheetExpanded) Haptics.tick(this);
         sheetExpanded = willExpand;
-        if (queueEdgeFlow != null) {
-            queueEdgeFlow.setEnabled(willExpand && ((GlassLensHost) llQueueSheet).isLensOn());
-        }
         if (sheetAnim != null) sheetAnim.cancel();
         if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
             setSheetHeight(target);
