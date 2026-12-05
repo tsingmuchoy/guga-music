@@ -230,19 +230,20 @@ public class LiquidGlassLens {
             "                    col = mix(col, clamp(absorbed + scattered, float3(0.0), float3(1.0)), glassTint.a);\n" +
             "                }\n" +
             "\n" +
-            "                // 透射薄一点：保留底图颜色；用局部反光而不是雾状整圈描边建立玻璃边。\n" +
+            "                // 环境反光包住整圈，额外方向性高光只调亮局部，不会让侧边消失。\n" +
             "                col = mix(col, glassTint.rgb, frost);\n" +
             "                float facing = dot(n, lightDir);\n" +
             "                float across = clamp(p.x / max(viewSize.x, 1.0), 0.0, 1.0);\n" +
-            "                // 长直边向对角方向逐渐收光；左上、右下圆弧最明显。\n" +
-            "                float lobeF = pow(max(facing, 0.0), 2.7) * mix(1.0, 0.10, smoothstep(0.05, 0.96, across));\n" +
-            "                float lobeB = pow(max(-facing, 0.0), 2.7) * mix(0.10, 1.0, smoothstep(0.04, 0.95, across));\n" +
+            "                float lobeF = pow(max(facing, 0.0), 2.7) * mix(1.0, 0.22, smoothstep(0.04, 0.96, across));\n" +
+            "                float lobeB = pow(max(-facing, 0.0), 2.7) * mix(0.22, 1.0, smoothstep(0.04, 0.96, across));\n" +
+            "                float longEdge = abs(n.y);\n" +
             "                float inner = -d / pixelScale;\n" +
-            "                float crest = smoothstep(-0.22, 0.46, inner) * (1.0 - smoothstep(0.53, 1.42, inner));\n" +
-            "                float halo = smoothstep(-0.25, 0.8, inner) * (1.0 - smoothstep(0.8, 3.4, inner));\n" +
-            "                float spec = specStrength * (crest * (lobeF + 0.83 * lobeB) + 0.21 * halo * lobeF);\n" +
-            "                // 只混合到带一点冷色的环境反光；极亮背景不会再叠一圈白线。\n" +
-            "                col = mix(col, max(col, float3(0.88, 0.94, 1.0)), 0.012 + spec);\n" +
+            "                float crest = smoothstep(-0.38, 0.38, inner) * (1.0 - smoothstep(0.63, 1.75, inner));\n" +
+            "                float halo = smoothstep(-0.25, 0.82, inner) * (1.0 - smoothstep(0.85, 3.3, inner));\n" +
+            "                float rim = 0.31 + 0.21 * longEdge + 0.48 * (lobeF + 0.86 * lobeB);\n" +
+            "                float spec = specStrength * (crest * rim + halo * (0.09 + 0.14 * longEdge));\n" +
+            "                // 从现有背景里混合浅色反光；亮色像素自然留出更少余量。\n" +
+            "                col = mix(col, max(col, float3(0.90, 0.94, 1.0)), 0.010 + spec);\n" +
             "\n" +
             "                col = clamp(col, float3(0.0), float3(1.0));\n" +
             "                return half4(half3(col * cov), half(cov));\n" +
@@ -464,7 +465,7 @@ public class LiquidGlassLens {
         sh.setFloatUniform("glassTint",
                 android.graphics.Color.red(surfaceColor) / 255f,
                 android.graphics.Color.green(surfaceColor) / 255f,
-                android.graphics.Color.blue(surfaceColor) / 255f, 0.12f);
+                android.graphics.Color.blue(surfaceColor) / 255f, 0.055f);
         sh.setFloatUniform("frost", frost);
         sh.setFloatUniform("dimAmount", 0f);
         sh.setFloatUniform("satFactor", sat);
