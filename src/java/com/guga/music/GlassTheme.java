@@ -62,9 +62,9 @@ public class GlassTheme {
 
     /** 使某棵子树下所有已启用的透镜重录（滚动/切页后底衬变了时调用） */
     public static void invalidateGlass(View root) {
-        if (root == null) return;
+        if (root == null || root.getVisibility() != View.VISIBLE || BackdropCapture.isCapturing()) return;
         if (root instanceof GlassLensHost && ((GlassLensHost) root).isLensOn()) {
-            root.invalidate();
+            root.postInvalidateOnAnimation();
         }
         if (root instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) root;

@@ -471,7 +471,7 @@ public class LiquidGlassLens {
         sh.setFloatUniform("glassTint",
                 android.graphics.Color.red(surfaceColor) / 255f,
                 android.graphics.Color.green(surfaceColor) / 255f,
-                android.graphics.Color.blue(surfaceColor) / 255f, 0.055f);
+                android.graphics.Color.blue(surfaceColor) / 255f, 0.040f);
         sh.setFloatUniform("frost", frost);
         sh.setFloatUniform("dimAmount", 0f);
         sh.setFloatUniform("satFactor", sat);

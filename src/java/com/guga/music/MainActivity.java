@@ -103,7 +103,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         ThemeUtil.apply(this);
         setContentView(R.layout.activity_main);
         EdgeToEdge.apply(this);
-        Haptics.attachScrollRatchet(findViewById(R.id.svMine));
+        Haptics.attachScrollRatchet(findViewById(R.id.svMine), this::invalidateScrollingGlass);
         Haptics.attachScrollRatchet(findViewById(R.id.svStats));
         UpdateChecker.autoCheck(this);
         api = new BiliApi(this);
@@ -244,7 +244,6 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         barMini = findViewById(R.id.llMini);
         barTabs = findViewById(R.id.llTabs);
         GlassTheme.bindRoot(rootMain);
-        if (lensBars) svMine.setOnScrollChangeListener((v, x, y, oldX, oldY) -> invalidateScrollingGlass());
         tvHint = findViewById(R.id.tvHint);
         tvUname = findViewById(R.id.tvUname);
         tvMid = findViewById(R.id.tvMid);
@@ -864,12 +863,6 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     // ---------- 统计：清空 / 备份导出 / 恢复 / 自定义范围 ----------
 
-    /** 弹窗换上 App 自家深色圆角底（系统默认灰板跟主题不搭） */
-    private void dlgDarkBg(AlertDialog dlg) {
-        dlg.show();
-        if (dlg.getWindow() != null) dlg.getWindow().setBackgroundDrawableResource(R.drawable.bg_dialog);
-    }
-
     private void confirmClearStats() {
         UiDialog.confirm(this, "清空播放统计？",
                 "日/周/月/年所有听歌记录都会删掉，不可恢复。建议先导出一份备份。", "清空", () -> {
@@ -964,19 +957,15 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             final String ferr = err;
             runOnUiThread(() -> {
                 if (ferr != null) { android.widget.Toast.makeText(this, ferr, android.widget.Toast.LENGTH_LONG).show(); return; }
-                AlertDialog dlgImport = new AlertDialog.Builder(this)
-                        .setTitle("恢复这份备份？")
-                        .setMessage("将导入 " + rows.size() + " 条记录，并覆盖当前全部播放统计。")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("恢复", (d, w) -> new Thread(() -> {
+                UiDialog.confirm(this, "恢复这份备份？",
+                        "将导入 " + rows.size() + " 条记录，并覆盖当前全部播放统计。",
+                        "恢复", () -> new Thread(() -> {
                             statsDb.importRows(rows);
                             runOnUiThread(() -> {
                                 refreshStatsHeader();
                                 android.widget.Toast.makeText(this, "备份已恢复", android.widget.Toast.LENGTH_SHORT).show();
                             });
-                        }).start())
-                        .create();
-                dlgDarkBg(dlgImport);
+                        }).start());
             });
         }).start();
     }

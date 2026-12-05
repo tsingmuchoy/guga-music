@@ -46,7 +46,12 @@ public class Haptics {
      *  只认「手指按下开始」的滚动会话（停滚 300ms 视为结束，惯性段包含在内），
      *  程序自动滚动不会触发；总开关关了自动静默 */
     public static void attachScrollRatchet(final android.widget.ScrollView sv) {
+        attachScrollRatchet(sv, null);
+    }
+
+    public static void attachScrollRatchet(final android.widget.ScrollView sv, Runnable onScroll) {
         if (sv == null) return;
+        final boolean hasGlass = GlassTheme.isLensActive(sv.getContext());
         final float den = sv.getResources().getDisplayMetrics().density;
         final int step = (int) (48 * den);
         final boolean[] live = {false};
@@ -64,6 +69,8 @@ public class Haptics {
             return false; // 只观察、不拦截，滚动照常
         });
         sv.setOnScrollChangeListener((v, sx, sy, ox, oy) -> {
+            if (hasGlass) GlassTheme.invalidateGlass(sv);
+            if (onScroll != null) onScroll.run();
             if (!live[0]) return;
             acc[0] += Math.abs(sy - lastY[0]);
             lastY[0] = sy;

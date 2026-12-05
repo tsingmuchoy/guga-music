@@ -164,7 +164,7 @@ public class PlaybackSettingsActivity extends Activity {
         cur = Math.max(CAP_MIN_MB, Math.min(CAP_MAX_MB, cur));
         cur = CAP_MIN_MB + (cur - CAP_MIN_MB) / CAP_STEP_MB * CAP_STEP_MB;
 
-        LinearLayout root = new LinearLayout(this);
+        GlassLinearLayout root = new GlassLinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundResource(R.drawable.bg_dialog);
         root.setPadding((int) (22 * dp), (int) (20 * dp), (int) (22 * dp), (int) (16 * dp));
@@ -267,6 +267,7 @@ public class PlaybackSettingsActivity extends Activity {
         if (dlg.getWindow() != null)
             dlg.getWindow().setBackgroundDrawable(
                     new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+        GlassTheme.bindWithBackdrop(root, GlassTheme.activityBackdrop(this));
     }
 
     private boolean islandPref() {

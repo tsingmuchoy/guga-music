@@ -106,7 +106,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         controls.setCornerDp(32f);
         controls.setLensFrost(0.32f);
         GlassLinearLayout queueSheet = findViewById(R.id.llQueueSheet);
-        queueSheet.setLensFrost(0.95f);
+        queueSheet.setLensFrost(0.73f);
         GlassTheme.bindActivity(this);
         ivCover = findViewById(R.id.ivCover);
         ImageView ivBackdrop = findViewById(R.id.ivBackdrop);
@@ -291,6 +291,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
 
     // ---------------- 播放队列上滑面板 ----------------
     private View llQueueSheet, llSheetHead;
+    private GlassEdgeFlow queueEdgeFlow;
     private android.graphics.Bitmap sheetBlurBmp;
     private boolean sheetTouchActive;
     private final Runnable blurTask = new Runnable() {
@@ -350,6 +351,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
             }
             return false;
         });
+        if (GlassTheme.isLensActive(this)) queueEdgeFlow = new GlassEdgeFlow(lvQueue);
         lvQueue.setOnTouchListener((v, e) -> sheetListTouch(e));
     }
 
@@ -408,6 +410,10 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         if (lp.height != h) {
             lp.height = h;
             llQueueSheet.setLayoutParams(lp);
+        }
+        if (queueEdgeFlow != null) {
+            // 只在展开后折曲内部滚动列表；拉伸期间不为每个中间高度重建第二层效果。
+            queueEdgeFlow.setEnabled(sheetExpanded && h == sheetMaxH && ((GlassLensHost) llQueueSheet).isLensOn());
         }
         // 队列面板高度在变（拖拽/动画）：透镜需重录底衬
         llQueueSheet.invalidate();

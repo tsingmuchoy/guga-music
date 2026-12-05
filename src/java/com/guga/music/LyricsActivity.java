@@ -135,6 +135,7 @@ public class LyricsActivity extends Activity {
         super.onCreate(savedInstanceState);
         ThemeUtil.apply(this);
         setContentView(R.layout.activity_lyrics);
+        GlassTheme.bindActivity(this);
         EdgeToEdge.apply(this);
         tvSong = findViewById(R.id.tvSongTitle);
         tvSource = findViewById(R.id.tvSource);
@@ -241,7 +242,7 @@ public class LyricsActivity extends Activity {
     private void showOffsetDialog() {
         if (curTrack == null) return;
         float dp = getResources().getDisplayMetrics().density;
-        android.widget.LinearLayout root = new android.widget.LinearLayout(this);
+        GlassLinearLayout root = new GlassLinearLayout(this);
         root.setOrientation(android.widget.LinearLayout.VERTICAL);
         root.setBackgroundResource(R.drawable.bg_dialog);
         root.setPadding((int) (22 * dp), (int) (20 * dp), (int) (22 * dp), (int) (16 * dp));
@@ -372,6 +373,7 @@ public class LyricsActivity extends Activity {
                     android.view.WindowManager.LayoutParams.WRAP_CONTENT);
             dlg.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
+        GlassTheme.bindWithBackdrop(root, GlassTheme.activityBackdrop(this));
     }
 
     private void loadLyrics(final Track t, boolean next) {
