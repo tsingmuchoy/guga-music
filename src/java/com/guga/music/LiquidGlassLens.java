@@ -230,18 +230,19 @@ public class LiquidGlassLens {
             "                    col = mix(col, clamp(absorbed + scattered, float3(0.0), float3(1.0)), glassTint.a);\n" +
             "                }\n" +
             "\n" +
-            "                // 宽、低对比的方向性反光：左上和右下各一瓣，不叠一条白色发丝。\n" +
+            "                // 透射薄一点：保留底图颜色；用局部反光而不是雾状整圈描边建立玻璃边。\n" +
             "                col = mix(col, glassTint.rgb, frost);\n" +
-            "                float facing = dot(n, -lightDir);\n" +
-            "                float lobeF = pow(max(facing, 0.0), 3.4);\n" +
-            "                float lobeB = pow(max(-facing, 0.0), 3.4);\n" +
+            "                float facing = dot(n, lightDir);\n" +
+            "                float across = clamp(p.x / max(viewSize.x, 1.0), 0.0, 1.0);\n" +
+            "                // 长直边向对角方向逐渐收光；左上、右下圆弧最明显。\n" +
+            "                float lobeF = pow(max(facing, 0.0), 2.7) * mix(1.0, 0.10, smoothstep(0.05, 0.96, across));\n" +
+            "                float lobeB = pow(max(-facing, 0.0), 2.7) * mix(0.10, 1.0, smoothstep(0.04, 0.95, across));\n" +
             "                float inner = -d / pixelScale;\n" +
-            "                float band = max(1.8, min(bevel * 0.46, rimBandMax) / pixelScale);\n" +
-            "                float sheen = smoothstep(-0.45, 0.50, inner)\n" +
-            "                            * (1.0 - smoothstep(0.50, band, inner));\n" +
-            "                float spec = sheen * (lobeF + 0.78 * lobeB) * specStrength;\n" +
-            "                // 混入浅冷色而不是直接加白；亮背景自动留出更少的反光。\n" +
-            "                col = mix(col, float3(0.76, 0.85, 0.96), 0.012 + spec);\n" +
+            "                float crest = smoothstep(-0.22, 0.46, inner) * (1.0 - smoothstep(0.53, 1.42, inner));\n" +
+            "                float halo = smoothstep(-0.25, 0.8, inner) * (1.0 - smoothstep(0.8, 3.4, inner));\n" +
+            "                float spec = specStrength * (crest * (lobeF + 0.83 * lobeB) + 0.21 * halo * lobeF);\n" +
+            "                // 只混合到带一点冷色的环境反光；极亮背景不会再叠一圈白线。\n" +
+            "                col = mix(col, max(col, float3(0.88, 0.94, 1.0)), 0.012 + spec);\n" +
             "\n" +
             "                col = clamp(col, float3(0.0), float3(1.0));\n" +
             "                return half4(half3(col * cov), half(cov));\n" +

@@ -35,8 +35,8 @@ public final class GlassRegressionTest extends Instrumentation {
             onMainChecked(this::testSurfacesAndLegacyIds);
             testPlaybackLyrics();
             onMainChecked(this::testVivoLyricsExtras);
-            testThemePicker();
             testPlaybackGlass();
+            testThemePicker();
             // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
             //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
             for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
@@ -355,6 +355,8 @@ public final class GlassRegressionTest extends Instrumentation {
     }
 
     private void testPlaybackGlass() throws Exception {
+        android.content.SharedPreferences ui = getTargetContext().getSharedPreferences("ui", Context.MODE_PRIVATE);
+        String previousTheme = ui.getString("theme_id", null);
         ThemeUtil.setTheme(getTargetContext(), "rainbow");
         Intent intent = new Intent(getTargetContext(), PlayerActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -402,7 +404,17 @@ public final class GlassRegressionTest extends Instrumentation {
             try (FileOutputStream out = new FileOutputStream(new File(directory, "player-rainbow.png"))) {
                 screenshot.compress(Bitmap.CompressFormat.PNG, 100, out);
             } finally { screenshot.recycle(); }
-        } finally { runOnMainSync(activity::finish); waitForIdleSync(); }
+        } finally {
+            // 恢复原始 key，不能用 setTheme() 先迁移掉后续用例正在测试的旧主题 ID。
+            runOnMainSync(() -> {
+                activity.finish();
+                android.content.SharedPreferences.Editor edit = ui.edit();
+                if (previousTheme == null) edit.remove("theme_id");
+                else edit.putString("theme_id", previousTheme);
+                edit.apply();
+            });
+            waitForIdleSync();
+        }
     }
 
     private static void sendTouch(View view, long down, long at, int kind, float x, float y) {
