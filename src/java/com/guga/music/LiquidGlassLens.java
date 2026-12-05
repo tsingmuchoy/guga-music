@@ -44,7 +44,7 @@ public class LiquidGlassLens {
             "            uniform float  blendK;\n" +
             "            uniform float  bevel;\n" +
             "            uniform float  refractPx;\n" +
-            "            uniform float  falloff;      // 折射剖面：> 0 为逆幂（引力透镜）衰减指数，0 = 平方斜面\n" +
+            "            uniform float  falloff;      // 正值为逆幂指数，0 为平方斜面，负值为平滑曲面\n" +
             "            uniform float  refractDir;   // -1 向内采样（默认，与 iOS 一致：内侧压缩镜像）/ +1 向外（可选的凸透镜模式）\n" +
             "            uniform float2 sampleLo;     // 采样安全区（录制内容坐标）：区外没有内容，读到的是透明黑\n" +
             "            uniform float2 sampleHi;\n" +
@@ -124,7 +124,10 @@ public class LiquidGlassLens {
             "                float t = clamp(-d / max(bevel, 1.0), 0.0, 1.0);\n" +
             "                float edge = 1.0 - t;\n" +
             "                float slope;\n" +
-            "                if (falloff > 0.001) {\n" +
+            "                if (falloff < -0.001) {\n" +
+            "                    // 让滚过边缘的内容在几像素宽的弧面渐变，避免只看到一根亮线。\n" +
+            "                    slope = 1.0 - smoothstep(0.0, 1.0, t);\n" +
+            "                } else if (falloff > 0.001) {\n" +
             "                    // 引力透镜式逆幂衰减：位移 ∝ (1 + x/k)^-p，核半径 k = 斜面宽度的 1/4，\n" +
             "                    // 减去带末端的值再归一化，贴边 = 1、带末端平滑落到 0。越贴边越剧烈：\n" +
             "                    // p = 2 时离边 k 处只剩 1/4，绝大部分弯折压在最外几个像素，\n" +
@@ -445,8 +448,11 @@ public class LiquidGlassLens {
         sh.setFloatUniform("radius2", 0f);
         sh.setFloatUniform("blendK", 0f);
         float shortSide = Math.min(width, height);
-        sh.setFloatUniform("bevel", Math.min(bevelPx, shortSide * 0.22f));
-        sh.setFloatUniform("refractPx", Math.min(refractPx, shortSide * 0.12f));
+        float bevel = Math.min(bevelPx, shortSide * 0.23f);
+        // 平滑曲面最大斜率 1.5；位移低于斜面宽的 0.60，采样仍单调，不折回形成重影。
+        float offsetLimit = falloff < 0f ? bevel * 0.60f : shortSide * 0.12f;
+        sh.setFloatUniform("bevel", bevel);
+        sh.setFloatUniform("refractPx", Math.min(refractPx, offsetLimit));
         sh.setFloatUniform("falloff", falloff);
         sh.setFloatUniform("refractDir", -1f);
         sh.setFloatUniform("sampleLo", sampleLoX, sampleLoY);

@@ -68,13 +68,16 @@ public class GlassLensDelegate {
             if (on && backdropSource == backdrop) return; // 幂等：重复绑定不再重建
             float d = host.getResources().getDisplayMetrics().density;
             boolean clear = ThemeUtil.intAttr(host.getContext(), R.attr.gGlassMode, 0) == 1;
+            // 底部两条悬浮玻璃有连续滚过的图文；给它们宽一些的曲面，
+            // 搜索框、小芯片和文字密集的队列卡维持清晰、较轻的折射。
+            boolean scrollingBackdrop = host instanceof GlassBarLayout;
             float blurDp = (clear ? 2.3f : 3.0f) + 2.6f * frost;
             sampleMarginPx = (int) ((blurDp * 2.6f + 3f) * d + 0.5f);
             LiquidGlassLens l = new LiquidGlassLens(
                     cornerDp * d,
-                    9f * d,                       // 宽斜面，折射自然过渡
-                    (clear ? 4.5f : 4.0f) * d,    // 减小边缘的色块压缩
-                    1.5f,                         // 不把折射集中在最外一像素
+                    (scrollingBackdrop ? 14f : 9f) * d,
+                    (scrollingBackdrop ? 7.7f : clear ? 4.5f : 4.0f) * d,
+                    scrollingBackdrop ? -1f : 1.5f, // 负值用平滑曲面剖面
                     0f,                           // 不拆成 RGB 边纹，也少两个纹理采样
                     blurDp * d,
                     clear ? 0.57f : 0.54f,

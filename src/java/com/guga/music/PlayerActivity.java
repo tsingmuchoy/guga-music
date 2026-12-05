@@ -154,9 +154,24 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
             if (s != null) s.playAt(pos);
         });
 
-        btnToggle.setOnClickListener(v -> { Haptics.press(this); PlayerService s = PlayerService.get(); if (s != null) s.toggle(); });
-        findViewById(R.id.btnNext).setOnClickListener(v -> { Haptics.tick(this); PlayerService s = PlayerService.get(); if (s != null) s.next(true); });
-        findViewById(R.id.btnPrev).setOnClickListener(v -> { Haptics.tick(this); PlayerService s = PlayerService.get(); if (s != null) s.prev(); });
+        btnToggle.setOnClickListener(v -> {
+            Haptics.press(this);
+            MotionFeedback.pulse(v);
+            PlayerService s = PlayerService.get();
+            if (s != null) s.toggle();
+        });
+        findViewById(R.id.btnNext).setOnClickListener(v -> {
+            Haptics.tick(this);
+            MotionFeedback.pulse(v);
+            PlayerService s = PlayerService.get();
+            if (s != null) s.next(true);
+        });
+        findViewById(R.id.btnPrev).setOnClickListener(v -> {
+            Haptics.tick(this);
+            MotionFeedback.pulse(v);
+            PlayerService s = PlayerService.get();
+            if (s != null) s.prev();
+        });
         btnQuality.setOnClickListener(v -> { Haptics.tick(this); toggleQualityChips(); });
         findViewById(R.id.btnAddList).setOnClickListener(v -> {
             Haptics.tick(this);
@@ -165,6 +180,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         });
         btnMode.setOnClickListener(v -> {
             Haptics.tick(this);
+            MotionFeedback.pulse(v);
             PlayerService s = PlayerService.get();
             if (s != null) {
                 s.cycleMode();
@@ -402,6 +418,11 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         if (willExpand != sheetExpanded) Haptics.tick(this);
         sheetExpanded = willExpand;
         if (sheetAnim != null) sheetAnim.cancel();
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            setSheetHeight(target);
+            scheduleSheetBlur(0);
+            return;
+        }
         android.animation.ValueAnimator va = android.animation.ValueAnimator.ofInt(llQueueSheet.getHeight(), target);
         va.setDuration(220);
         va.setInterpolator(new android.view.animation.DecelerateInterpolator());
