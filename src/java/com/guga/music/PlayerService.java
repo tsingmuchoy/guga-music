@@ -318,11 +318,17 @@ public class PlayerService extends Service {
         initSession();
         // 歌词匹配到原歌名/歌手后（含手动锁定/换一版/解锁）：通知栏、媒体会话与悬浮岛即时跟着换
         Lyrics.setSongInfoListener(bvid -> refreshSongInfo(bvid));
+        Lyrics.setEditListener(this::refreshVivoLyrics);
 
         createChannel();
         startForegroundCompat(buildNotification("Apollo", "点一首歌开始听吧"));
         restoreState();
-        if (current() != null) updateNotification();
+        if (current() != null) {
+            updateNotification();
+            // 冷启动从存档恢复队列时不会走 fireTrack，歌词要在这里单独拉一次，
+            // 否则面板有歌名没歌词，直到用户手动切歌
+            loadVivoLyrics(current());
+        }
         // 冷启动时存档队列是在这里恢复的（不走 fireTrack），补一次通知，
         // 否则小部件此时订阅拿到的仍是空列表
         try { VivoMusicBrowserService.onQueueChanged(); } catch (Exception ignored) {}
@@ -447,6 +453,8 @@ public class PlayerService extends Service {
                 if (playing && prepared) {
                     statPendingSec++;
                     if (statPendingSec >= 15) flushStats();
+                    // 面板歌词跟随：每秒算一次当前行，只有换行时才真的下发
+                    tickVivoLyrics();
                 }
             } catch (Exception ignored) {}
             watchdog.postDelayed(this, 1000);
@@ -517,8 +525,16 @@ public class PlayerService extends Service {
         try { return prepared ? mp.getDuration() : 0; } catch (Exception e) { return 0; }
     }
     public void seekTo(int ms) {
-        if (flacActive && flac != null) { flac.seekTo(ms); publishState(); return; }
-        if (prepared) { mp.seekTo(ms); publishState(); }
+        // seekTo 可能异步完成：用目标位置立即更新面板，而不是读到跳转前的进度。
+        if (flacActive && flac != null) {
+            flac.seekTo(ms); publishState();
+            publishVivoLyrics(ms);
+            return;
+        }
+        if (prepared) {
+            mp.seekTo(ms); publishState();
+            publishVivoLyrics(ms);
+        }
     }
 
     public void playQueue(List<Track> tracks, int start) {
@@ -1235,6 +1251,8 @@ public class PlayerService extends Service {
         for (Listener l : listeners) l.onTrackChanged(t);
         publishMetadata();
         refreshSessionArt(t);
+        // 给原子随身听换词：内部会先清空旧词再异步取新词，避免新歌开头显示上一首的尾句
+        loadVivoLyrics(t);
         // 播放队列/当前曲变了，通知原子随身听重新拉「正在播放」列表（它只在 subscribe 时拉一次）
         try { VivoMusicBrowserService.onQueueChanged(); } catch (Exception ignored) {}
     }
@@ -1327,7 +1345,39 @@ public class PlayerService extends Service {
      *  两个空 Tab 一直显示。未实现的投屏/收藏仍由 cast_state=0 与忽略未知 customAction 兜底。
      */
     private static final long VIVO_SUPPORT_EVENT = 2527L;
-    /** 小部件的循环模式枚举：1=顺序 2=单曲 3=随机；本项目内部是 0/1/2，故 +1 换算。 */
+
+    // ---- 原子随身听：歌词下发 ----
+    // 为什么走 MediaSession.setExtras：外部媒体面板与小部件通信只有两条路——MediaBrowserService
+    // 的浏览树（只有歌单/条目，没有歌词字段）和 MediaSession 的 metadata/extras。歌词是纯文本
+    // 附加信息，只能塞 extras；对端通过 MediaController.Callback.onExtrasChanged(Bundle) 收。
+    // 下面几个 key 与本文件其它 vivo 私有 key 同一来源（小部件内部字符串常量）。本项目写这份
+    // 代码时设备处于离线、没有 APK 副本可重新核对，故集中定义在这里：若真机日志显示面板不认，
+    // 只改这几行即可，不影响其它协议（未知 key 会被忽略，不会报错）。
+    private static final String VIVO_KEY_LRC_ACTION = "vivomusicmix.meida.extra.key.action";
+    private static final String VIVO_LRC_ACTION_CHANGE = "vivomusicmix.extra.lrc_change";
+    private static final String VIVO_KEY_LRC_TEXT = "vivomusicmix.extra.key.lyric";
+    private static final String VIVO_KEY_LRC_CURRENT = "vivomusicmix.extra.key.current_lyric";
+    private static final String VIVO_KEY_LRC_INDEX = "vivomusicmix.extra.key.current_index";
+    private static final String VIVO_KEY_LRC_ID = "vivomusicmix.extra.key.meidia_id";
+    private static final String VIVO_KEY_LRC_SEQ = "vivomusicmix.extra.key.seq";
+
+    /** 当前曲目的歌词行。与「状态栏歌词」的 sbLines 刻意分开：sbLines 受 status_lyrics 开关
+     *  与悬浮窗权限约束（用户没开就根本不加载），而媒体面板的歌词只在真正播放时才需要，
+     *  不该被那个开关掣肘。 */
+    private volatile java.util.List<Lyrics.Line> vivoLrcLines;
+    /** 上述歌词对应的 bvid，用于「切歌了但新歌词还没到」时丢弃过期结果 */
+    private String vivoLrcBvid;
+    /** 正在取词的 bvid，防同一首重复发请求（fetchFor 内部虽合并，这里省掉无谓调度） */
+    private String vivoLrcLoadingBvid;
+    /** 已发布出去的整份 LRC 文本（时间戳已按用户偏移平移），会话重建后可直接补推 */
+    private String vivoLrcText = "";
+    /** 上次发布的当前行下标；-2 表示「还没发布过 / 需要强制重发」 */
+    private int vivoLrcIdx = -2;
+    private int vivoLrcTextOffset;
+    private long vivoLrcLoadSequence;
+    /** 帧序号：MediaSessionRecord.setExtras 只在 Bundle 内容有差异时才回调客户端，
+     *  同一行重复下发必须靠这个字段制造差异，否则第二次起会被框架吞掉 */
+    private long vivoLrcSeq;
 
     // ---------------- 媒体会话（系统媒体面：锁屏 / 蓝牙 / 原子随身听等） ----------------
     private void initSession() {
@@ -1443,7 +1493,7 @@ public class PlayerService extends Service {
     // ---------------- vivo 原子随身听：会话协议辅助 ----------------
 
     /** 循环模式换算：小部件枚举 1=顺序 2=单曲 3=随机，本项目内部 0/1/2。 */
-    private int vivoLoopMode() { return getMode() + 1; }
+    private int vivoLoopMode() { return getMode() + 1; }   // 小部件枚举 1=顺序 2=单曲 3=随机，内部 0/1/2 故 +1
 
     /** 设置播放模式（0=顺序 1=单曲 2=随机）。
      *  原子随身听从 metadata 的 LOOP_MODE 读当前模式，所以不管模式是从小部件下发
@@ -1470,6 +1520,109 @@ public class PlayerService extends Service {
             b.putInt(VIVO_KEY_ERROR_CODE, errorCode);
             session.sendSessionEvent(VIVO_EVENT_ERROR, b);
         } catch (Exception ignored) {}
+    }
+
+    // ---------------- vivo 原子随身听：歌词下发 ----------------
+
+    /** 切歌后取词并下发。取词直接复用播放页/状态栏那条 Lyrics.fetchFor 链路（六源级联、
+     *  本地缓存、同曲在途合并），不新增任何网络请求；这里只负责「拿到之后塞进会话 extras」。
+     *  刻意不读 status_lyrics 开关：那个开关管的是悬浮在状态栏上的自绘歌词，而媒体面板的
+     *  歌词只要在播放就该有，不该被它连带关掉。 */
+    private void loadVivoLyrics(final Track t) {
+        final String bv = t == null ? null : t.bvid;
+        if (bv != null && bv.equals(vivoLrcBvid)) { publishVivoLyrics(); return; }
+        if (bv != null && bv.equals(vivoLrcLoadingBvid)) return;
+        // 先清空并下发一次空歌词：否则新歌开头会显示上一首的尾句。
+        final long sequence = ++vivoLrcLoadSequence;
+        vivoLrcLoadingBvid = bv;
+        setVivoLyrics(null, null);
+        if (bv == null) return;
+        // fetchFor 的回调已在主线程；世代检查也拦下同曲手动换词前的旧回调。
+        Lyrics.fetchFor(this, t, api, r -> {
+            if (sequence != vivoLrcLoadSequence) return;
+            vivoLrcLoadingBvid = null;
+            Track cur = current();
+            if (cur == null || !bv.equals(cur.bvid)) return;
+            setVivoLyrics(bv, r);
+            Diag.log(this, vivoLrcLines == null
+                    ? "🎤 面板歌词：本曲没匹配到歌词"
+                    : "🎤 面板歌词：已下发 " + vivoLrcLines.size() + " 行（" + r.source + "）");
+        });
+    }
+
+    private void refreshVivoLyrics(String bvid, Lyrics.Result replacement) {
+        Track t = current();
+        if (t == null || !bvid.equals(t.bvid)) return;
+        ++vivoLrcLoadSequence;
+        vivoLrcLoadingBvid = null;
+        if (replacement != null) {
+            setVivoLyrics(bvid, replacement);
+        } else {
+            vivoLrcBvid = null;
+            loadVivoLyrics(t);
+        }
+    }
+
+    private void setVivoLyrics(String bvid, Lyrics.Result r) {
+        vivoLrcBvid = bvid;
+        vivoLrcLines = r != null && r.has() ? r.lines : null;
+        vivoLrcTextOffset = Lyrics.offsetOf(this, bvid);
+        vivoLrcText = Lyrics.toLrc(vivoLrcLines, vivoLrcTextOffset);
+        publishVivoLyrics();
+    }
+
+    private java.util.List<Lyrics.Line> currentVivoLrcLines() {
+        Track t = current();
+        return t != null && t.bvid != null && t.bvid.equals(vivoLrcBvid) ? vivoLrcLines : null;
+    }
+
+    /** 把歌词打进会话 extras。整份 LRC 给能自己滚动的面板，当前行与下标给只认单行的实现，
+     *  同一帧里都给到，对方挑能用的那个。 */
+    private void publishVivoLyrics() { publishVivoLyrics(getPosition()); }
+
+    private void publishVivoLyrics(long position) {
+        if (session == null) return;
+        try {
+            java.util.List<Lyrics.Line> lines = currentVivoLrcLines();
+            if (lines == null) {
+                vivoLrcIdx = -1;
+            } else {
+                int offset = Lyrics.offsetOf(this, vivoLrcBvid);
+                if (offset != vivoLrcTextOffset) {
+                    vivoLrcTextOffset = offset;
+                    vivoLrcText = Lyrics.toLrc(lines, offset);
+                }
+                // 允许负位置：零秒歌词设置正偏移后，不能在开头提前显示。
+                vivoLrcIdx = Lyrics.indexAt(lines, Math.max(0L, position) - offset);
+            }
+            Bundle b = new Bundle();
+            b.putString(VIVO_KEY_LRC_ACTION, VIVO_LRC_ACTION_CHANGE);
+            b.putString(VIVO_KEY_LRC_TEXT, lines == null ? "" : vivoLrcText);
+            b.putString(VIVO_KEY_LRC_CURRENT, vivoLrcIdx < 0 ? "" : lines.get(vivoLrcIdx).text);
+            b.putInt(VIVO_KEY_LRC_INDEX, vivoLrcIdx);
+            // 与 metadata 的 MEDIA_ID 同口径：面板靠它确认"这份歌词属于当前这首歌"
+            b.putString(VIVO_KEY_LRC_ID, VivoMusicBrowserService.LIST_CURRENT + ":" + Math.max(0, index));
+            // 帧序号必须每次变：框架只在 Bundle 内容有差异时才回调 onExtrasChanged
+            b.putLong(VIVO_KEY_LRC_SEQ, ++vivoLrcSeq);
+            session.setExtras(b);
+        } catch (Exception ignored) {}
+    }
+
+    /** 每秒跟随播放进度；行或偏移未变，不发送重复的 Binder 消息。 */
+    private void tickVivoLyrics() {
+        java.util.List<Lyrics.Line> lines = currentVivoLrcLines();
+        if (lines == null || session == null) return;
+        int offset = Lyrics.offsetOf(this, vivoLrcBvid);
+        int position = getPosition();
+        if (offset == vivoLrcTextOffset && Lyrics.indexAt(lines, Math.max(0L, position) - offset) == vivoLrcIdx) return;
+        publishVivoLyrics(position);
+    }
+
+    /** 会话重建/面板刚连上时补推一次：对端连接时不一定会主动 getExtras()，
+     *  只靠 onExtrasChanged 会漏掉"连上之前就已发布"的那份歌词。 */
+    public void republishVivoLyrics() {
+        vivoLrcIdx = -2;
+        publishVivoLyrics();
     }
 
     /** 会话封面：先上视频封面，专辑原图匹配到后替换（与播放页同口径，同样受封面开关控制）。
@@ -2150,6 +2303,14 @@ public class PlayerService extends Service {
         cancelWatchdog();
         listeners.clear();
         Lyrics.setSongInfoListener(null);
+        Lyrics.setEditListener(null);
+        ++vivoLrcLoadSequence;
+        // 面板歌词缓存跟着服务走：不清会留着一份已销毁服务的歌词行，下次重建时先显示旧词
+        vivoLrcLines = null;
+        vivoLrcBvid = null;
+        vivoLrcLoadingBvid = null;
+        vivoLrcText = "";
+        vivoLrcIdx = -2;
         // 归还音频焦点：进程还活着时系统不会自动回收，别的音乐 App 会一直拿不到焦点
         try {
             if (focusHeld && audioMgr != null) {

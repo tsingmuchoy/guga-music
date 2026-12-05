@@ -102,6 +102,11 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         ThemeUtil.apply(this);
         setContentView(R.layout.activity_player);
         EdgeToEdge.apply(this);
+        GlassLinearLayout controls = findViewById(R.id.llPlaybackControls);
+        controls.setCornerDp(32f);
+        controls.setLensFrost(0.76f);
+        GlassLinearLayout queueSheet = findViewById(R.id.llQueueSheet);
+        queueSheet.setLensFrost(1.35f);
         GlassTheme.bindActivity(this);
         ivCover = findViewById(R.id.ivCover);
         ImageView ivBackdrop = findViewById(R.id.ivBackdrop);
@@ -412,6 +417,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
     /** 毛玻璃面板底：把面板背后的画面抓下来降采样重模糊当底，再压一层主题底色保住文字可读性。
      *  纯透明会透出歌词糊成一团、纯实色又没玻璃味（用户两次反馈的折中点）；抓图只在面板落位/切歌时做，成本可忽略 */
     private void refreshSheetBlur() {
+        if (llQueueSheet instanceof GlassLensHost && ((GlassLensHost) llQueueSheet).isLensOn()) return;
         ThemeUtil.Material material = ThemeUtil.effective(this).material;
         if (material == ThemeUtil.Material.PAPER || material == ThemeUtil.Material.DECK
                 || material == ThemeUtil.Material.INK) return; // 保留实体队列面板的主题形状
@@ -432,14 +438,19 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
                 root.getBackground().setBounds(0, 0, root.getWidth(), root.getHeight());
                 root.getBackground().draw(c);
             }
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                android.view.View ch = vg.getChildAt(i);
-                if (ch == llQueueSheet || ch.getVisibility() != android.view.View.VISIBLE) continue;
-                c.save();
-                c.translate(ch.getLeft(), ch.getTop());
-                ch.draw(c);
-                c.restore();
-            }
+            BackdropCapture.withoutLenses(() -> {
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    android.view.View ch = vg.getChildAt(i);
+                    if (ch == llQueueSheet || ch.getVisibility() != android.view.View.VISIBLE) continue;
+                    int save = c.save();
+                    try {
+                        c.translate(ch.getLeft(), ch.getTop());
+                        ch.draw(c);
+                    } finally {
+                        c.restoreToCount(save);
+                    }
+                }
+            });
             int[] rl = new int[2], sl = new int[2];
             root.getLocationOnScreen(rl);
             llQueueSheet.getLocationOnScreen(sl);

@@ -34,7 +34,9 @@ public final class GlassRegressionTest extends Instrumentation {
             onMainChecked(this::testVectorControls);
             onMainChecked(this::testSurfacesAndLegacyIds);
             testPlaybackLyrics();
+            onMainChecked(this::testVivoLyricsExtras);
             testThemePicker();
+            testPlaybackGlass();
             // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
             //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
             for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
@@ -61,6 +63,59 @@ public final class GlassRegressionTest extends Instrumentation {
             for (int i = 0; i < group.getChildCount(); i++) count += activeLenses(group.getChildAt(i));
         }
         return count;
+    }
+
+    private void testVivoLyricsExtras() {
+        Context context = getTargetContext();
+        PlayerService simulated = new PlayerService();
+        Track a = new Track("qa_vivo_lyrics_a", "第一首", "", "", 60);
+        Track b = new Track("qa_vivo_lyrics_b", "第二首", "", "", 60);
+        android.media.session.MediaSession media = new android.media.session.MediaSession(context, "qa-vivo-lyrics");
+        String lrc = "vivomusicmix.extra.key.lyric", line = "vivomusicmix.extra.key.current_lyric";
+        try {
+            java.lang.reflect.Method attach = android.content.ContextWrapper.class
+                    .getDeclaredMethod("attachBaseContext", Context.class);
+            attach.setAccessible(true);
+            attach.invoke(simulated, context);
+            java.lang.reflect.Field queue = PlayerService.class.getDeclaredField("queue");
+            java.lang.reflect.Field index = PlayerService.class.getDeclaredField("index");
+            java.lang.reflect.Field session = PlayerService.class.getDeclaredField("session");
+            queue.setAccessible(true); index.setAccessible(true); session.setAccessible(true);
+            @SuppressWarnings("unchecked") java.util.List<Track> tracks = (java.util.List<Track>) queue.get(simulated);
+            tracks.add(a); tracks.add(b);
+            index.setInt(simulated, 0);
+            session.set(simulated, media);
+            java.lang.reflect.Method edit = PlayerService.class.getDeclaredMethod("refreshVivoLyrics",
+                    String.class, Lyrics.Result.class);
+            java.lang.reflect.Method publish = PlayerService.class.getDeclaredMethod("publishVivoLyrics", long.class);
+            edit.setAccessible(true); publish.setAccessible(true);
+
+            Lyrics.setOffset(context, a.bvid, 600);
+            edit.invoke(simulated, a.bvid, new Lyrics.Result(Lyrics.parseLrc("[00:00.00]甲\n[00:01.20]乙"), "test"));
+            Bundle first = media.getController().getExtras();
+            check(first.getString(lrc).startsWith("[00:00.60]甲"), "panel LRC did not apply positive offset");
+            check("".equals(first.getString(line)), "panel displayed zero-time lyric before positive offset");
+
+            // 仍是同一行时也必须重发校准后的整份 LRC；seek 一次只发布目标位置。
+            Lyrics.setOffset(context, a.bvid, 800);
+            publish.invoke(simulated, 900L);
+            Bundle afterOffset = media.getController().getExtras();
+            check(afterOffset.getString(lrc).startsWith("[00:00.80]甲"), "panel LRC kept the old offset");
+            check("甲".equals(afterOffset.getString(line)), "panel did not update to requested position");
+
+            edit.invoke(simulated, a.bvid, new Lyrics.Result(Lyrics.parseLrc("[00:00.00]手动词"), "test"));
+            check(media.getController().getExtras().getString(lrc).contains("手动词"), "panel kept pre-edit lyrics");
+            index.setInt(simulated, 1);
+            publish.invoke(simulated, 900L);
+            Bundle afterSwitch = media.getController().getExtras();
+            check("".equals(afterSwitch.getString(lrc)) && "".equals(afterSwitch.getString(line)),
+                    "panel published previous track lyrics with new track id");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        } finally {
+            Lyrics.setOffset(context, a.bvid, 0);
+            media.release();
+        }
     }
 
     private void testCaptureAndLifecycle() {
@@ -297,6 +352,57 @@ public final class GlassRegressionTest extends Instrumentation {
             }
             waitForIdleSync();
         }
+    }
+
+    private void testPlaybackGlass() throws Exception {
+        ThemeUtil.setTheme(getTargetContext(), "rainbow");
+        Intent intent = new Intent(getTargetContext(), PlayerActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Activity activity = startActivitySync(intent);
+        try {
+            GlassLinearLayout controls = activity.findViewById(R.id.llPlaybackControls);
+            GlassLinearLayout queue = activity.findViewById(R.id.llQueueSheet);
+            boolean live = Build.VERSION.SDK_INT >= 33;
+            expectOnMain(() -> controls.getWidth() > 0 && queue.getWidth() > 0,
+                    "playback glass not laid out");
+            java.lang.reflect.Method refresh = PlayerActivity.class.getDeclaredMethod("refreshSheetBlur");
+            refresh.setAccessible(true);
+            onMainChecked(() -> {
+                check(Color.alpha(ThemeUtil.color(activity, R.attr.gHiLine)) == 0,
+                        "static glass still has a white strip");
+                check(controls.isLensOn() == live && queue.isLensOn() == live,
+                        "unexpected player material");
+                // 高对比彩色背景，不联网；方便人工核对亮暗过渡。
+                android.widget.ImageView backdrop = activity.findViewById(R.id.ivBackdrop);
+                backdrop.setImageDrawable(new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                        new int[]{0xff202e64, 0xffbf7439, 0xff56687d, 0xff31436c}));
+                try {
+                    refresh.invoke(activity);
+                    check(controls.isLensOn() == live && queue.isLensOn() == live,
+                            "refresh changed playback material");
+                    if (live) {
+                        // 即使单独有一块玻璃退回软件底衬，也不能拆掉别处的实时透镜。
+                        queue.setLensEnabled(false, null);
+                        refresh.invoke(activity);
+                        check(controls.isLensOn(), "queue snapshot disabled the controls lens");
+                        queue.setLensEnabled(true, GlassTheme.activityBackdrop(activity));
+                    }
+                } catch (ReflectiveOperationException e) {
+                    throw new AssertionError(e);
+                }
+            });
+            Thread.sleep(400);
+            onMainChecked(() -> check(controls.isLensOn() == live && queue.isLensOn() == live,
+                    "player lost live glass after frame render"));
+            Bitmap screenshot = getUiAutomation().takeScreenshot();
+            check(screenshot != null, "no player glass screenshot");
+            File directory = new File(getTargetContext().getExternalFilesDir(null), "glass-preview");
+            check(directory.isDirectory() || directory.mkdirs(), "cannot create screenshot directory");
+            try (FileOutputStream out = new FileOutputStream(new File(directory, "player-rainbow.png"))) {
+                screenshot.compress(Bitmap.CompressFormat.PNG, 100, out);
+            } finally { screenshot.recycle(); }
+        } finally { runOnMainSync(activity::finish); waitForIdleSync(); }
     }
 
     private static void sendTouch(View view, long down, long at, int kind, float x, float y) {

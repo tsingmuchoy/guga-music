@@ -103,6 +103,31 @@ else hi = mid - 1;
 return ans;
 }
 
+/** 把已解析的歌词行序列化回标准 LRC（{@code [mm:ss.xx]文本}），供外部媒体面板
+ *  （原子随身听）自己按播放进度滚动。行内不做翻译/罗马音拼接——那是本 App 歌词页的
+ *  富文本展示，面板只有一行位置，拼进去会挤成一团。
+ *
+ *  offsetMs 会整体平移到时间戳上：用户调过「歌词偏移」说明这份歌词与音频有系统性偏差，
+ *  面板若按原始时间轴走会一直显示错行，所以这里把偏差直接烙进文本。负值夹到 0，
+ *  避免出现 {@code [-1:59.90]} 这种面板解析不了的负时间戳。 */
+public static String toLrc(List<Line> lines, int offsetMs) {
+if (lines == null || lines.isEmpty()) return "";
+StringBuilder sb = new StringBuilder(lines.size() * 32);
+for (Line l : lines) {
+if (l == null) continue;
+long ms = Math.max(0L, l.timeMs + offsetMs);
+long m = ms / 60000, s = (ms % 60000) / 1000, cs = (ms % 1000) / 10;
+sb.append('[');
+if (m < 10) sb.append('0');
+sb.append(m).append(':');
+if (s < 10) sb.append('0');
+sb.append(s).append('.');
+if (cs < 10) sb.append('0');
+sb.append(cs).append(']').append(l.text == null ? "" : l.text).append('\n');
+}
+return sb.toString();
+}
+
 // ---------------- 标题清洗与线索提取 ----------------
 static String cleanTitle(String raw) {
 if (raw == null) return "";
@@ -243,6 +268,18 @@ if (l == null) return;
 try { l.onSongInfoChanged(bvid); } catch (Exception ignored) {}
 });
 }
+/** 用户显式换词，与自动匹配的歌名更新分开，避免外部面板反复触发取词。 */
+interface EditListener { void onLyricsEdited(String bvid, Result result); }
+private static volatile EditListener editListener;
+static void setEditListener(EditListener l) { editListener = l; }
+private static void fireLyricsEdit(String bvid, Result result) {
+EditListener l = editListener;
+if (l == null || bvid == null) return;
+new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+if (editListener == l) l.onLyricsEdited(bvid, result);
+});
+}
+
 private static boolean sameStr(String a, String b) { return a == null ? b == null : a.equals(b); }
 /** 记录自动匹配的歌曲信息（歌名空时清除，显示层回落到视频标题）；值真变了才通知外部刷新 */
 private static void recordAutoSong(String bvid, String name, String artist) {
@@ -474,6 +511,7 @@ new File(dir, track.bvid + ".lrc").delete();
 new File(dir, track.bvid + ".none").delete();
 } catch (Exception ignored) {}
 Result r = fetchSync(app, track, api);
+if (r != null && r.has()) fireLyricsEdit(track.bvid, r);
 new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> cb.onResult(r));
 });
 }
@@ -794,13 +832,15 @@ return p == null ? null : p.lrc;
 public static boolean applyManual(Context ctx, String bvid, MCand c, LrcPack pack) {
 if (pack == null || pack.lrc == null || parseLrc(pack.lrc).size() < 5) return false;
 String label = srcLabel(c.src) + "（手动）";
+final Result applied;
 try {
 File dir = new File(ctx.getFilesDir(), "lyrics_v5");
 if (!dir.exists()) dir.mkdirs();
 File cache = new File(dir, bvid + ".lrc");
-if (acceptPack(cache, pack, label) == null) return false;
+applied = acceptPack(cache, pack, label);
+if (applied == null) return false;
 new File(dir, bvid + ".none").delete();
-} catch (Exception ignored) {}
+} catch (Exception ignored) { return false; }
 LyricsDb.Bind b = new LyricsDb.Bind();
 b.src = c.src; b.ref = c.ref; b.name = c.name; b.artist = c.artist; b.durMs = c.durMs; b.label = label;
 b.cover = c.cover;
@@ -808,6 +848,7 @@ LyricsDb.bind(ctx, bvid, b);
 COVER_MEM.remove(bvid);
 ctx.getSharedPreferences("lyrics_alt", Context.MODE_PRIVATE).edit().remove("alt_" + bvid).apply();
 fireSongInfo(bvid);   // 手动锁定改了歌名/歌手：通知栏与媒体会话即时跟上
+fireLyricsEdit(bvid, applied);
 return true;
 }
 
@@ -835,6 +876,8 @@ new File(dir, bvid + ".lrc").delete();
 new File(dir, bvid + ".none").delete();
 } catch (Exception ignored) {}
 fireSongInfo(bvid);   // 解锁后回落到视频信息/自动匹配，通知栏同步刷新
+INFLIGHT.remove(bvid);
+fireLyricsEdit(bvid, null);
 }
 
 /** 这首歌的歌词是否被手动锁定 */

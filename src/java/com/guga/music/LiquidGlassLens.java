@@ -53,6 +53,7 @@ public class LiquidGlassLens {
             "            uniform float  specStrength;\n" +
             "            uniform float  rimBandMax;   // 贴边高光带宽度上限（px，小控件按短边收）\n" +
             "            uniform float4 tintColor;\n" +
+            "            uniform float  frost;\n" +
             "            uniform float  adaptiveTint;\n" +
             "            uniform float4 glassTint;\n" +
             "            uniform float  dimAmount;\n" +
@@ -167,7 +168,9 @@ public class LiquidGlassLens {
             "                cG = clamp(cG, lo, hi);\n" +
             "                cB = clamp(cB, lo, hi);\n" +
             "                float3 col;\n" +
-            "                if (rimSoft > 0.01 && slope > 0.001) {\n" +
+            "                if (dispersion < 0.001) {\n" +
+            "                    col = content.eval(cG).rgb;\n" +
+            "                } else if (rimSoft > 0.01 && slope > 0.001) {\n" +
             "                    // 边缘柔化：折射带内沿法线方向抹匀（宽度随斜面深度增长），\n" +
             "                    // 压缩带从一条硬线变成一段渐变，采样点仍钳在内容区内\n" +
             "                    float2 sm = n * (rimSoft * slope);\n" +
@@ -227,30 +230,18 @@ public class LiquidGlassLens {
             "                    col = mix(col, clamp(absorbed + scattered, float3(0.0), float3(1.0)), glassTint.a);\n" +
             "                }\n" +
             "\n" +
-            "                // 光照：同一法线场驱动。整圈亮边的明暗只由 dot(N, -L) 决定，没有与方向\n" +
-            "                // 无关的常亮项——侧向（法线垂直于光线处）归零，不会留下一圈固定描边。\n" +
-            "                // 两道对称的角度瓣（沿 iOS 26 控制中心截图里的控件一圈逐角量得）：迎光侧\n" +
-            "                // 与背光侧峰值相等（背光侧是透明介质的内壁反射），瓣宽 pow 4.5（离轴 30°\n" +
-            "                // 剩一半、45° 归零）；迎光侧另加一层向内的柔和辉光——iOS 左上角是亮线 +\n" +
-            "                // 辉光，右下角只有亮线，两侧的边缘内侧都没有暗带\n" +
+            "                // 宽、低对比的方向性反光：左上和右下各一瓣，不叠一条白色发丝。\n" +
+            "                col = mix(col, glassTint.rgb, frost);\n" +
             "                float facing = dot(n, -lightDir);\n" +
-            "                float lobeF = pow(max(facing, 0.0), 4.5);\n" +
-            "                float lobeB = pow(max(-facing, 0.0), 4.5);\n" +
-            "\n" +
-            "                // 贴边亮线（中心在边内 1px，半宽 2px）+ 迎光侧辉光：从亮线内侧（边内 3px）起\n" +
-            "                // 向内 1.5 次幂衰减，宽度与斜面弱相关、上限默认 6px、小控件按短边收。\n" +
-            "                // 辉光不叠在亮线上，两侧亮线峰值相等\n" +
+            "                float lobeF = pow(max(facing, 0.0), 3.4);\n" +
+            "                float lobeB = pow(max(-facing, 0.0), 3.4);\n" +
             "                float inner = -d / pixelScale;\n" +
-            "                float bandW = max(1.0, min(bevel * 0.3, rimBandMax) / pixelScale);\n" +
-            "                float glowIn = smoothstep(0.6, 1.8, inner);\n" +
-            "                float glow = glowIn * pow(clamp(1.0 - (inner - 1.8) / bandW, 0.0, 1.0), 1.5);\n" +
-            "                float hair = 1.0 - smoothstep(0.0, 0.85, abs(inner - 0.65));\n" +
-            "                float spec = (hair * 0.70 * (lobeF + lobeB) + glow * 0.10 * lobeF)\n" +
-            "                             * specStrength * (1.0 - 0.35 * press);\n" +
-            "                col += float3(spec);\n" +
-            "                // 轻微表面反射建立暗部层次；中心保持通透，边缘渐强。\n" +
-            "                float fresnel = 0.018 + 0.035 * edge * edge;\n" +
-            "                col = mix(col, float3(0.86, 0.93, 1.0), fresnel);\n" +
+            "                float band = max(1.8, min(bevel * 0.46, rimBandMax) / pixelScale);\n" +
+            "                float sheen = smoothstep(-0.45, 0.50, inner)\n" +
+            "                            * (1.0 - smoothstep(0.50, band, inner));\n" +
+            "                float spec = sheen * (lobeF + 0.78 * lobeB) * specStrength;\n" +
+            "                // 混入浅冷色而不是直接加白；亮背景自动留出更少的反光。\n" +
+            "                col = mix(col, float3(0.76, 0.85, 0.96), 0.012 + spec);\n" +
             "\n" +
             "                col = clamp(col, float3(0.0), float3(1.0));\n" +
             "                return half4(half3(col * cov), half(cov));\n" +
@@ -267,11 +258,9 @@ public class LiquidGlassLens {
     private final float falloff;
     private final float dispersion;
     private final float blurPx;
-    /** 高光强度与光源方向不设 final：Apple 的 Liquid Glass 高光会随环境/触摸变化，
-     *  「液态玻璃（测试版）」主题靠 {@link #setLight} 做一次性扫光过渡。 */
-    private float spec;
-    private float lightX;
-    private float lightY;
+    private final float spec;
+    private final float lightX;
+    private final float lightY;
     private final float rimBandMaxPx;
     private final float sat;
 
@@ -287,18 +276,11 @@ public class LiquidGlassLens {
         }
     }
 
-    /**
-     * 动态光源方向。Apple 的 Liquid Glass 高光不是固定的：环境光变、设备姿态变、手指按下，
-     * 亮边都会跟着走，这是「液体」感的来源。方向向量无需归一化，着色器只用它算点积。
-     *
-     * <p>注意：必须置 {@link #effectDirty}——RenderNode 里的效果不跟实时 uniform 走，
-     * 只有重建时设的 uniform 才落到画面（v1.52.5 踩过这个坑，见 setTint 注释）。
-     */
-    public void setLight(float x, float y) {
-        if (lightX != x || lightY != y) {
-            lightX = x; lightY = y;
-            effectDirty = true;
-        }
+    private float frost;
+
+    void setFrost(float amount) {
+        frost = amount;
+        effectDirty = true;
     }
 
     /** 选中态芯片等保留底色时用（straight-alpha ARGB，a=0 关闭） */
@@ -482,6 +464,7 @@ public class LiquidGlassLens {
                 android.graphics.Color.red(surfaceColor) / 255f,
                 android.graphics.Color.green(surfaceColor) / 255f,
                 android.graphics.Color.blue(surfaceColor) / 255f, 0.12f);
+        sh.setFloatUniform("frost", frost);
         sh.setFloatUniform("dimAmount", 0f);
         sh.setFloatUniform("satFactor", sat);
         sh.setFloatUniform("press", 0f);

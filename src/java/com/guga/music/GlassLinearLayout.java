@@ -28,6 +28,10 @@ public class GlassLinearLayout extends LinearLayout implements GlassLensHost {
         delegate.setCornerDp(dp);
     }
 
+    void setLensFrost(float amount) {
+        delegate.setFrost(amount);
+    }
+
     @Override
     public void setLensEnabled(boolean on, View backdrop) {
         delegate.setEnabled(this, on, backdrop);

@@ -71,11 +71,12 @@
         <item name="gAccent">#BDEBFF</item>
         <item name="gGlow1">#40FFB07B</item>
         <item name="gGlow2">#40C4A0F4</item>
-        <item name="gHiLine">#70FFFFFF</item>
-        <item name="gRim">#4CD4DAFF</item>
+        <item name="gHiLine">#00000000</item>
+        <item name="gRim">#24B8D8F0</item>
         <item name="gGlassHi">#25FFFFFF</item>
         <item name="gGlassLo">#12FFFFFF</item>
         <item name="gBarHi">#B9222A40</item>
+        <item name="gBottomShade">#00000000</item>
         <item name="gBarLo">#B5161D30</item>
         <item name="gOnAccent">#10243B</item>
     </style>
@@ -103,13 +104,7 @@
         <item name="gBarHi">@color/md_surface_container_high</item>
         <item name="gBarLo">@color/md_surface_container</item>
     </style>
-    <!-- Liquid Glass（测试版）：按 Apple HIG「Materials / Liquid Glass」重做的中性玻璃。
-         与上面 ThemeGlass 的关键差别是**不加彩色光晕**——Apple 的规范是让透过玻璃的内容
-         决定颜色，材质本身不应该自发光，所以 gGlow1/gGlow2 全透明。
-         高光用纯白（gGlassHi/gHiLine），边缘亮线比其它主题更亮，因为 Apple 的镜面边是它
-         最容易被认出来的特征。gGlassMode=0 取 regular 变体：本 App 的玻璃盖在文字密集的
-         底栏/按钮上，可读性优先；若将来把它盖到专辑封面这类视觉丰富的内容上，可改 1（clear）。
-         gBottomShade 约 35% 暗化，对应 Apple 对 clear 变体的暗化层建议，这里作为底衬压暗保留。 -->
+    <!-- 中性液态玻璃：保留真实折射；静态回退不用白色横线。 -->
     <style name="ThemeLiquid" parent="AppTheme">
         <item name="android:windowBackground">#0B0B0D</item>
         <item name="android:statusBarColor">#0B0B0D</item>
@@ -124,11 +119,11 @@
         <item name="gGlow2">#00000000</item>
         <item name="gGlassHi">#3DFFFFFF</item>
         <item name="gGlassLo">#12FFFFFF</item>
-        <item name="gHiLine">#8CFFFFFF</item>
-        <item name="gRim">#2EFFFFFF</item>
+        <item name="gHiLine">#00000000</item>
+        <item name="gRim">#249FB4C7</item>
         <item name="gBarHi">#A61C1C21</item>
         <item name="gBarLo">#93141418</item>
-        <item name="gBottomShade">#59000000</item>
+        <item name="gBottomShade">#00000000</item>
         <item name="gGlassMode">0</item>
     </style>
     <style name="ThemeGlass" parent="AppTheme">
@@ -145,11 +140,11 @@
         <item name="gGlow2">#80A78BFA</item>
         <item name="gGlassHi">#30FFFFFF</item>
         <item name="gGlassLo">#14FFFFFF</item>
-        <item name="gHiLine">#66FFFFFF</item>
-        <item name="gRim">#40FFFFFF</item>
+        <item name="gHiLine">#00000000</item>
+        <item name="gRim">#22B9D8EF</item>
         <item name="gBarHi">#B3202E46</item>
         <item name="gBarLo">#B3162138</item>
-        <item name="gBottomShade">#66000000</item>
+        <item name="gBottomShade">#00000000</item>
     </style>
     <!-- minSdk 已提到 27（Android 8.1），windowLightNavigationBar 从 API 27 起可用，
          因此直接写在默认资源里，不再需要 values-v27 限定符目录分两套主题。 -->

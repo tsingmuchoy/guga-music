@@ -41,6 +41,16 @@ public class BackdropCapture {
     /** 采样期间不允许另一个透镜递归录制（包括不同容器里的玻璃）。 */
     public static boolean isCapturing() { return depth > 0; }
 
+    /** 软件快照只取背景，不应触发玻璃视图永久关闭硬件透镜。 */
+    static void withoutLenses(Runnable snapshot) {
+        depth++;
+        try {
+            snapshot.run();
+        } finally {
+            depth--;
+        }
+    }
+
     /** 当前正被某次采样藏起的视图（跨实例共享，避免嵌套采样提前恢复外层的隐藏） */
     private static final Set<View> hiddenViews =
             Collections.newSetFromMap(new WeakHashMap<View, Boolean>());
