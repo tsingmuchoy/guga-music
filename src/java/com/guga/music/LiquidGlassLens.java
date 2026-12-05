@@ -232,7 +232,7 @@ public class LiquidGlassLens {
             "\n" +
             "                // 透射薄一点：保留底图颜色；用局部反光而不是雾状整圈描边建立玻璃边。\n" +
             "                col = mix(col, glassTint.rgb, frost);\n" +
-            "                float facing = dot(n, -lightDir);\n" +
+            "                float facing = dot(n, lightDir);\n" +
             "                float across = clamp(p.x / max(viewSize.x, 1.0), 0.0, 1.0);\n" +
             "                // 长直边向对角方向逐渐收光；左上、右下圆弧最明显。\n" +
             "                float lobeF = pow(max(facing, 0.0), 2.7) * mix(1.0, 0.10, smoothstep(0.05, 0.96, across));\n" +
