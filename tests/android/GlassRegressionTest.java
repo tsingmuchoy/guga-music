@@ -355,6 +355,8 @@ public final class GlassRegressionTest extends Instrumentation {
     }
 
     private void testPlaybackGlass() throws Exception {
+        android.content.SharedPreferences ui = getTargetContext().getSharedPreferences("ui", Context.MODE_PRIVATE);
+        String previousTheme = ui.getString("theme_id", null);
         ThemeUtil.setTheme(getTargetContext(), "rainbow");
         Intent intent = new Intent(getTargetContext(), PlayerActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -402,7 +404,17 @@ public final class GlassRegressionTest extends Instrumentation {
             try (FileOutputStream out = new FileOutputStream(new File(directory, "player-rainbow.png"))) {
                 screenshot.compress(Bitmap.CompressFormat.PNG, 100, out);
             } finally { screenshot.recycle(); }
-        } finally { runOnMainSync(activity::finish); waitForIdleSync(); }
+        } finally {
+            // 恢复原始 key，不能用 setTheme() 先迁移掉后续用例正在测试的旧主题 ID。
+            runOnMainSync(() -> {
+                activity.finish();
+                android.content.SharedPreferences.Editor edit = ui.edit();
+                if (previousTheme == null) edit.remove("theme_id");
+                else edit.putString("theme_id", previousTheme);
+                edit.apply();
+            });
+            waitForIdleSync();
+        }
     }
 
     private static void sendTouch(View view, long down, long at, int kind, float x, float y) {
