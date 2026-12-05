@@ -36,11 +36,12 @@ public final class GlassRegressionTest extends Instrumentation {
             testPlaybackLyrics();
             onMainChecked(this::testVivoLyricsExtras);
             testPlaybackGlass();
+            if (Build.VERSION.SDK_INT >= 33) testScrollingGlass();
             testThemePicker();
             // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
             //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
             for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
-            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, shader, playback lyrics, theme picker, theme screenshots\n");
+            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, shader, playback lyrics, scrolling glass (API 33+), theme picker, theme screenshots\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "FAIL: " + android.util.Log.getStackTraceString(error));
@@ -414,6 +415,135 @@ public final class GlassRegressionTest extends Instrumentation {
                 edit.apply();
             });
             waitForIdleSync();
+        }
+    }
+
+    private void testScrollingGlass() throws Exception {
+        Context context = getTargetContext();
+        android.content.SharedPreferences ui = context.getSharedPreferences("ui", Context.MODE_PRIVATE);
+        android.content.SharedPreferences updates = context.getSharedPreferences("update", Context.MODE_PRIVATE);
+        String previousTheme = ui.getString("theme_id", null);
+        long previousCheck = updates.getLong("last_check", 0);
+        // 用真实主页面和 ListView，但不联网搜索或等通知授权弹窗。
+        updates.edit().putLong("last_check", System.currentTimeMillis()).apply();
+        getUiAutomation().grantRuntimePermission(context.getPackageName(), android.Manifest.permission.POST_NOTIFICATIONS);
+        ThemeUtil.setTheme(context, "rainbow");
+        ThemeUtil.consumeDirty(context);
+        Intent intent = new Intent(context, MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Activity activity = startActivitySync(intent);
+        Bitmap first = null, second = null;
+        try {
+            android.widget.ListView list = activity.findViewById(R.id.lvMain);
+            GlassBarLayout mini = activity.findViewById(R.id.llMini);
+            GlassBarLayout tabs = activity.findViewById(R.id.llTabs);
+            View play = activity.findViewById(R.id.btnMiniToggle);
+            float density = context.getResources().getDisplayMetrics().density;
+            onMainChecked(() -> {
+                activity.findViewById(R.id.tvHint).setVisibility(View.GONE);
+                list.setAdapter(new android.widget.BaseAdapter() {
+                    @Override public int getCount() { return 36; }
+                    @Override public Object getItem(int pos) { return pos; }
+                    @Override public long getItemId(int pos) { return pos; }
+                    @Override public View getView(int pos, View recycled, ViewGroup parent) {
+                        GlassScrollFixture row = recycled instanceof GlassScrollFixture
+                                ? (GlassScrollFixture) recycled : new GlassScrollFixture(activity);
+                        row.position = pos;
+                        row.invalidate();
+                        row.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, (int)(68 * density)));
+                        return row;
+                    }
+                });
+                list.setSelectionFromTop(5, 0);
+            });
+            expectOnMain(() -> list.getChildCount() > 2 && list.getFirstVisiblePosition() >= 5
+                            && mini.isLensOn() && tabs.isLensOn(),
+                    "scroll fixture or bottom lenses did not attach");
+            Thread.sleep(350);
+            int[] miniAt = new int[2], tabsAt = new int[2], playAt = new int[2];
+            int[] leftPosition = new int[2];
+            runOnMainSync(() -> {
+                mini.getLocationOnScreen(miniAt);
+                tabs.getLocationOnScreen(tabsAt);
+                play.getLocationOnScreen(playAt);
+                leftPosition[0] = list.getFirstVisiblePosition();
+                leftPosition[1] = list.getChildAt(0).getTop();
+            });
+            first = getUiAutomation().takeScreenshot();
+            onMainChecked(() -> list.scrollListBy((int)(24 * density)));
+            expectOnMain(() -> list.getChildCount() > 0 && (list.getFirstVisiblePosition() != leftPosition[0]
+                            || list.getChildAt(0).getTop() != leftPosition[1]), "list did not scroll");
+            Thread.sleep(350);
+            second = getUiAutomation().takeScreenshot();
+            check(first != null && second != null, "no scroll screenshots");
+            check(regionChange(first, second, miniAt, mini.getWidth(), density) > 12, "mini glass backdrop did not track scroll");
+            check(regionChange(first, second, tabsAt, tabs.getWidth(), density) > 12, "tabs glass backdrop did not track scroll");
+            onMainChecked(() -> {
+                int[] after = new int[2];
+                play.getLocationOnScreen(after);
+                check(java.util.Arrays.equals(playAt, after), "scroll moved the foreground controls");
+                check(mini.isLensOn() && tabs.isLensOn(), "scroll lost live glass");
+                if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    MotionFeedback.pulse(play);
+                    check(play.getScaleX() == 1f && play.getScaleY() == 1f, "motion-off did not preserve icon size");
+                }
+            });
+            saveGlassFrame(context, "scroll-glass-before", first);
+            saveGlassFrame(context, "scroll-glass-after", second);
+        } finally {
+            if (first != null) first.recycle();
+            if (second != null) second.recycle();
+            runOnMainSync(() -> {
+                activity.finish();
+                android.content.SharedPreferences.Editor edit = ui.edit();
+                if (previousTheme == null) edit.remove("theme_id");
+                else edit.putString("theme_id", previousTheme);
+                edit.apply();
+                updates.edit().putLong("last_check", previousCheck).apply();
+            });
+            waitForIdleSync();
+        }
+    }
+
+    private static float regionChange(Bitmap a, Bitmap b, int[] at, int width, float density) {
+        int samples = 0, diff = 0;
+        // 取按键上面的玻璃区域，不把按钮的前景计入变化。
+        for (int y = at[1] + (int)(5 * density); y < at[1] + (int)(18 * density); y += 2) {
+            for (int x = at[0] + width / 4; x < at[0] + width * 3 / 4; x += 3) {
+                int aa = a.getPixel(x, y), bb = b.getPixel(x, y);
+                diff += Math.abs(Color.red(aa) - Color.red(bb)) + Math.abs(Color.green(aa) - Color.green(bb))
+                        + Math.abs(Color.blue(aa) - Color.blue(bb));
+                samples += 3;
+            }
+        }
+        return samples == 0 ? 0 : (float)diff / samples;
+    }
+
+    private void saveGlassFrame(Context context, String name, Bitmap frame) throws Exception {
+        File directory = new File(context.getExternalFilesDir(null), "glass-preview");
+        check(directory.isDirectory() || directory.mkdirs(), "cannot create screenshot directory");
+        try (FileOutputStream out = new FileOutputStream(new File(directory, name + ".png"))) {
+            frame.compress(Bitmap.CompressFormat.PNG, 100, out);
+        }
+    }
+
+    private static final class GlassScrollFixture extends View {
+        private static final int[] COLORS = {0xff254060, 0xffb66335, 0xff1a827a, 0xff68488b};
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        int position;
+        GlassScrollFixture(Context context) { super(context); }
+        @Override protected void onDraw(Canvas c) {
+            int w = getWidth(), h = getHeight();
+            c.drawColor(COLORS[position % COLORS.length]);
+            paint.setColor(COLORS[(position + 1) % COLORS.length]);
+            c.drawRect(0, h * .45f, w, h * .70f, paint);
+            paint.setColor(0xfff5d3a4);
+            paint.setStrokeWidth(2f);
+            c.drawLine(0, h * .88f, w, h * .10f, paint);
+            paint.setColor(0xfff6f8ff);
+            paint.setTextSize(h * .24f);
+            c.drawText("测试条目 " + (position + 1), w * .12f, h * .38f, paint);
         }
     }
 

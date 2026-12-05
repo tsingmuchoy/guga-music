@@ -150,7 +150,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 }
                 ratchetIdx = first;
                 // 真液态玻璃：列表滚动时底衬在变，底栏需重录
-                if (lensBars) invalidateGlassBars();
+                invalidateScrollingGlass();
             }
         });
         rootMain = findViewById(R.id.rootMain);
@@ -244,6 +244,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         barMini = findViewById(R.id.llMini);
         barTabs = findViewById(R.id.llTabs);
         GlassTheme.bindRoot(rootMain);
+        if (lensBars) svMine.setOnScrollChangeListener((v, x, y, oldX, oldY) -> invalidateScrollingGlass());
         tvHint = findViewById(R.id.tvHint);
         tvUname = findViewById(R.id.tvUname);
         tvMid = findViewById(R.id.tvMid);
@@ -277,7 +278,11 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
         for (int i = 0; i < 4; i++) {
             final int idx = i;
-            tabViews[i].setOnClickListener(v -> { Haptics.tick(this); selectTab(idx); });
+            tabViews[i].setOnClickListener(v -> {
+                Haptics.tick(this);
+                selectTab(idx);
+                MotionFeedback.pulse(tabIcons[idx]);
+            });
         }
 
         lvMain.setOnItemClickListener((p, v, pos, id) -> {
@@ -340,11 +345,13 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         });
         btnMiniToggle.setOnClickListener(v -> {
             Haptics.press(this);
+            MotionFeedback.pulse(v);
             PlayerService s = PlayerService.get();
             if (s != null) s.toggle();
         });
         findViewById(R.id.btnMiniNext).setOnClickListener(v -> {
             Haptics.tick(this);
+            MotionFeedback.pulse(v);
             PlayerService s = PlayerService.get();
             if (s != null) s.next(true);
         });
@@ -542,14 +549,11 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         syncBackCallback();
     }
 
-    /** 真液态玻璃重录：底栏 + 搜索区（列表滚动/切页后底衬变了时调用） */
-    private void invalidateGlassBars() {
-        if (barMini != null) barMini.invalidate();
-        if (barTabs != null) barTabs.invalidate();
+    /** 列表拖动或惯性滚动时，仅下一帧重录覆盖在移动内容上的玻璃。 */
+    private void invalidateScrollingGlass() {
         if (!lensBars) return;
-        GlassTheme.invalidateGlass(llSearchBar);
-        GlassTheme.invalidateGlass(llSortChips);
-        GlassTheme.invalidateGlass(llFavSwitch);
+        if (barMini != null) barMini.postInvalidateOnAnimation();
+        if (barTabs != null) barTabs.postInvalidateOnAnimation();
     }
 
     /** 芯片透镜染色：透镜开着时选中态不再盖实色背景，改走 85% accent 染色；返回是否走了透镜分支 */
