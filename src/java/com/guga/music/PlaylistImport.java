@@ -67,8 +67,18 @@ return p;
 
 // ---------------- 链接识别 ----------------
 
+// CWE-400：detect() 一次会调用 find() 十几次，原来每次都 Pattern.compile，
+// 同一批正则被反复编译、产生大量临时对象。这里按 regex 字符串缓存已编译的 Pattern。
+// 正则全部是硬编码字面量（最多 18 个），用普通 HashMap 即可，无无界增长风险。
+private static final java.util.Map<String, Pattern> PATTERN_CACHE = new java.util.HashMap<>();
+
 private static String find(String text, String regex) {
-Matcher m = Pattern.compile(regex).matcher(text);
+Pattern p = PATTERN_CACHE.get(regex);
+if (p == null) {
+p = Pattern.compile(regex);
+PATTERN_CACHE.put(regex, p);
+}
+Matcher m = p.matcher(text);
 return m.find() ? m.group(1) : null;
 }
 
@@ -127,39 +137,25 @@ if (url == null && text.matches("\\d{5,}")) { d.platform = null; d.id = text; re
 return null;
 }
 
-/** 跟随重定向拿最终 URL（短链解析用） */
+/** 跟随重定向拿最终 URL（短链解析用）。
+ *  安全约束见 SafeUrl：禁止自动重定向、逐跳校验目标，防止用户粘贴的分享链接
+ *  借短链 302 探测本机/内网（CWE-918）。失败仍返回原 URL，保持原有容错语义。 */
 public static String resolveFinalUrl(String url) {
-HttpURLConnection c = null;
 try {
-c = (HttpURLConnection) new URL(url).openConnection();
-c.setConnectTimeout(8000); c.setReadTimeout(8000);
-c.setInstanceFollowRedirects(true);
-c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12)");
-c.getResponseCode();
-URL u = c.getURL();
-return u == null ? url : u.toString();
+return SafeUrl.resolveFinal(url, SafeUrl.MAX_REDIRECTS, 8000,
+"Mozilla/5.0 (Linux; Android 12)");
 } catch (Exception e) { return url; }
-finally { if (c != null) c.disconnect(); }
 }
 
 // ---------------- HTTP ----------------
 
+/** 对外 GET。原先自动跟随重定向，现逐跳校验（SafeUrl）；UA / 超时 / 非 200 抛错口径不变。 */
 static String httpGet(String url, String referer) throws Exception {
+if (url == null || url.isEmpty()) throw new Exception("url is empty");
 if (url.startsWith("http://")) url = "https://" + url.substring(7); // targetSdk 28+ 默认禁明文，统一升级
-HttpURLConnection c = null;
-try {
-c = (HttpURLConnection) new URL(url).openConnection();
-c.setConnectTimeout(8000); c.setReadTimeout(12000);
-c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
-if (referer != null) c.setRequestProperty("Referer", referer);
-if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
-InputStream in = c.getInputStream();
-ByteArrayOutputStream bos = new ByteArrayOutputStream();
-byte[] buf = new byte[8192]; int n;
-while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-in.close();
-return new String(bos.toByteArray(), "UTF-8");
-} finally { if (c != null) c.disconnect(); }
+return SafeUrl.get(url, referer,
+"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+8000, 12000, SafeUrl.MAX_REDIRECTS);
 }
 
 static String httpPostJson(String url, String json, String referer) throws Exception {
@@ -508,20 +504,10 @@ return out;
 /** 汽水兜底：分享页 HTML 里的 _ROUTER_DATA JSON 递归找曲目（name + artists 数组的对象） */
 private static Parsed fetchQishuiHtml(String url) throws Exception {
 if (url == null || url.isEmpty()) throw new Exception("汽水分享链接无效");
-HttpURLConnection c = null;
-String html;
-try {
-c = (HttpURLConnection) new URL(url).openConnection();
-c.setConnectTimeout(8000); c.setReadTimeout(12000);
-c.setInstanceFollowRedirects(true);
-c.setRequestProperty("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1");
-InputStream in = c.getInputStream();
-ByteArrayOutputStream bos = new ByteArrayOutputStream();
-byte[] buf = new byte[16384]; int n;
-while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-in.close();
-html = new String(bos.toByteArray(), "UTF-8");
-} finally { if (c!= null) c.disconnect();}
+// UA / 超时与原实现一致；重定向由 SafeUrl 逐跳校验，堵住「合法短链 → 302 到内网」的绕过
+String html = SafeUrl.get(url, null,
+"Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1",
+8000, 12000, SafeUrl.MAX_REDIRECTS);
 int marker = html.indexOf("_ROUTER_DATA");
 if (marker < 0) throw new Exception("汽水页面结构已变化，暂时解析不了这个链接");
 int brace = html.indexOf('{', marker);
@@ -548,8 +534,18 @@ if (out.tracks.isEmpty()) throw new Exception("这个汽水链接里没找到歌
 return out;
 }
 
+// CWE-400：collectTracks 递归遍历网络返回的 JSON。深层嵌套（恶意或被污染的
+// 分享页）会把调用栈压爆导致 StackOverflowError。加深度上限；正常歌单 JSON
+// 深度不超过 6（root→list→item→artists→name），32 足够宽松。
+private static final int MAX_JSON_DEPTH = 32;
+
 private static void collectTracks(Object node, Parsed out, Set<String> seen) {
+collectTracks(node, out, seen, 0);
+}
+
+private static void collectTracks(Object node, Parsed out, Set<String> seen, int depth) {
 if (out.tracks.size() >= 500) return;
+if (depth > MAX_JSON_DEPTH) return;
 if (node instanceof JSONObject) {
 JSONObject o = (JSONObject) node;
 JSONArray artists = o.optJSONArray("artists");
@@ -565,11 +561,11 @@ out.tracks.add(new Src(name, artist, dur));
 }
 JSONArray keys = o.names();
 if (keys!= null) for (int i = 0; i < keys.length(); i++) {
-collectTracks(o.opt(keys.optString(i)), out, seen);
+collectTracks(o.opt(keys.optString(i)), out, seen, depth + 1);
 }
 } else if (node instanceof JSONArray) {
 JSONArray a = (JSONArray) node;
-for (int i = 0; i < a.length(); i++) collectTracks(a.opt(i), out, seen);
+for (int i = 0; i < a.length(); i++) collectTracks(a.opt(i), out, seen, depth + 1);
 }
 }
 
