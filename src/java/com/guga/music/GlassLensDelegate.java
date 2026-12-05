@@ -68,21 +68,21 @@ public class GlassLensDelegate {
             if (on && backdropSource == backdrop) return; // 幂等：重复绑定不再重建
             float d = host.getResources().getDisplayMetrics().density;
             boolean clear = ThemeUtil.intAttr(host.getContext(), R.attr.gGlassMode, 0) == 1;
-            float blurDp = (clear ? 2.8f : 3.8f) + 2.6f * frost;
+            float blurDp = (clear ? 2.3f : 3.0f) + 2.6f * frost;
             sampleMarginPx = (int) ((blurDp * 2.6f + 3f) * d + 0.5f);
             LiquidGlassLens l = new LiquidGlassLens(
                     cornerDp * d,
                     9f * d,                       // 宽斜面，折射自然过渡
-                    (clear ? 4.4f : 3.8f) * d,    // 减小边缘的色块压缩
+                    (clear ? 4.5f : 4.0f) * d,    // 减小边缘的色块压缩
                     1.5f,                         // 不把折射集中在最外一像素
                     0f,                           // 不拆成 RGB 边纹，也少两个纹理采样
                     blurDp * d,
-                    clear ? 0.52f : 0.47f,
+                    clear ? 0.57f : 0.54f,
                     -0.5f, -0.866f,
                     6f * d, 1.04f);
             l.setTint(tintArgb);
             l.setSurfaceColor(ThemeUtil.color(host.getContext(), R.attr.gSurface));
-            l.setFrost(frost * 0.16f);
+            l.setFrost(frost * 0.125f);
             if (!l.prepare()) {
                 revert(host);
                 return;
