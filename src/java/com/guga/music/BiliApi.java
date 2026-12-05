@@ -560,6 +560,10 @@ public class BiliApi {
     // ---------------- 工具 ----------------
     public static String stripHtml(String s) {
         if (s == null) return "";
+        // CWE-400：s 来自网络返回（标题/简介），正常不足 1KB。
+        // <[^>]+> 本身是线性正则（实测 50 万字符 2ms），但 replaceAll 会分配
+        // 多个等长中间字符串；超长输入会放大内存占用，先截断再处理。
+        if (s.length() > 8192) s = s.substring(0, 8192);
         return s.replaceAll("<[^>]+>", "")
                 .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
                 .replace("&quot;", "\"").replace("&#39;", "'");

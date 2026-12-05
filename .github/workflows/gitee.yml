@@ -33,6 +33,13 @@ on:
         description: 'Tags to prune, comma separated (e.g. v1.43.6,v1.44.0)'
         required: false
 
+# 最小权限（CWE-275）：GITHUB_TOKEN 默认继承仓库级权限，本工作流只需要读仓库内容
+# 与下载 GitHub release 资产，所有写操作走 GITEE_TOKEN。显式声明 contents: read，
+# 把其它所有 scope（actions/workflows/packages/issues…）置为 none。
+# 与 android-checks.yml 的口径一致。
+permissions:
+  contents: read
+
 env:
   GITEE_USER: tsingmuchoy
   GITEE_REPO: guga-music
@@ -70,6 +77,18 @@ jobs:
       TK: ${{ secrets.GITEE_TOKEN }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Validate release tag
+        # CWE-275 / 输入校验：手动 dispatch 时 tag 是用户可控字符串，会被拼进 Gitee API
+        # URL 与 gh release 参数。限定为 vX.Y.Z 形式，挡掉路径穿越与参数注入。
+        # release(published) 事件的 tag 由 git tag 决定，同样过这道校验，口径统一。
+        env:
+          TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+        run: |
+          if ! printf '%s' "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9._-]+)?$'; then
+            echo "::error::非法 release tag「$TAG」（只接受 vX.Y.Z）"
+            exit 1
+          fi
+          echo "✔ release tag 校验通过：$TAG"
       - name: Create Gitee release and upload assets
         env:
           TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
@@ -138,6 +157,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Validate prune targets
+        # CWE-275：destructive 操作的输入必须先校验再执行。
+        # 只接受形如 v主.次.补 的发行版 tag（可带 -rc.1 等后缀），拒绝：
+        # 空项、路径穿越（../）、git ref 注入（refs/heads/...）、shell 元字符。
+        # 这一层防的是「dispatch 时手滑填错」和「拿 workflow_dispatch 当任意 tag 删除器」。
+        env:
+          TAGS: ${{ github.event.inputs.tags }}
+        run: |
+          # 每个逗号分隔项都必须是 vX.Y.Z 形式的发行版 tag；空白项忽略。
+          # 用 grep -qvE 判定「是否存在非法项」，它的退出码直接决定 step 成败：
+          # 全部合法 → grep 返回 1 → ! 取反后为 0 → 通过；有非法项 → 报错退出。
+          # 这里刻意不用 while 循环：循环在管道子 shell 里，变量传不回父 shell，
+          # 早先那种写法会让非法 tag 静默放行。
+          if printf '%s' "$TAGS" | tr ',' '\n' \
+                | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' \
+                | grep -v '^$' \
+                | grep -qvE '^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9._-]+)?$'; then
+            echo "::error::prune 目标含非法 tag（只接受 vX.Y.Z），已中止"
+            exit 1
+          fi
+          echo "✔ prune 目标格式校验通过：$(echo "$TAGS" | tr ',' ' ')"
       - name: Delete Gitee releases and remote tags
         env:
           TK: ${{ secrets.GITEE_TOKEN }}
