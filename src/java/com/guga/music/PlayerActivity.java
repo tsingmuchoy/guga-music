@@ -104,9 +104,9 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         EdgeToEdge.apply(this);
         GlassLinearLayout controls = findViewById(R.id.llPlaybackControls);
         controls.setCornerDp(32f);
-        controls.setLensFrost(0.76f);
+        controls.setLensFrost(0.32f);
         GlassLinearLayout queueSheet = findViewById(R.id.llQueueSheet);
-        queueSheet.setLensFrost(1.35f);
+        queueSheet.setLensFrost(0.95f);
         GlassTheme.bindActivity(this);
         ivCover = findViewById(R.id.ivCover);
         ImageView ivBackdrop = findViewById(R.id.ivBackdrop);
