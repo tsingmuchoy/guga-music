@@ -1,6 +1,5 @@
 package com.guga.music;
 
-import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
@@ -8,26 +7,7 @@ import java.net.URL;
 import java.net.UnknownHostException;
 import java.util.Locale;
 
-/**
- * 外部 URL 的安全访问层（CWE-918 / SSRF 防护）。
- *
- * <p>歌单导入会让 App 请求用户粘贴的分享链接，其中汽水分支还会跟随短链重定向。
- * 若不校验，形如 {@code http://192.168.1.1/?x=qishui} 或
- * {@code http://127.0.0.1:8080/qishui} 的链接（只要字符串里含 "qishui" 就会被
- * PlaylistImport.detect 识别为汽水平台）就能让 App 探测本机端口、局域网设备、
- * 以及云环境的 169.254.169.254 元数据服务；合法短链被 302 到内网也是同一类绕过。
- *
- * <p>本类统一做三件事：
- * <ol>
- *   <li>scheme 只允许 http/https；</li>
- *   <li>宿主既不能是 IP 字面量（含 2130706433 这类整数写法），解析后的所有地址
- *       也不能落在回环/私有/链路本地/CGNAT/组播/保留网段；</li>
- *   <li>禁止 HttpURLConnection 自动跟随重定向，改为逐跳校验，最多 5 跳。</li>
- * </ol>
- *
- * <p>不限制端口、不做域名白名单：音乐平台短链会用到各种跳转域名，白名单容易
- * 误伤正常分享链接；而内网/本机访问已被上面的地址校验挡住。
- */
+/** 歌单导入只访问已知音乐平台；每次连接和重定向都重新校验目标。 */
 public final class SafeUrl {
 
     private SafeUrl() {}
@@ -42,23 +22,11 @@ public final class SafeUrl {
         try {
             u = new URL(s);
         } catch (Exception e) {
-            throw new IllegalArgumentException("malformed URL: " + s, e);
+            throw new IllegalArgumentException("歌单链接格式有误", e);
         }
-        String scheme = u.getProtocol() == null ? "" : u.getProtocol().toLowerCase(Locale.ROOT);
-        if (!"http".equals(scheme) && !"https".equals(scheme))
-            throw new IllegalArgumentException("scheme not allowed: " + scheme);
+        u = playlistTarget(u);
 
-        String host = u.getHost();
-        if (host == null || host.isEmpty()) throw new IllegalArgumentException("missing host");
-        host = host.toLowerCase(Locale.ROOT);
-        // DNS 绝对域名允许以点结尾（music.163.com.）；去掉尾点再做判断
-        while (host.endsWith(".")) host = host.substring(0, host.length() - 1);
-        if (host.isEmpty() || "localhost".equals(host) || host.endsWith(".localhost"))
-            throw new IllegalArgumentException("host not allowed: " + host);
-
-        // IP 字面量先挡在 DNS 之前（2130706433 = 127.0.0.1、0x7f000001 同理）
-        if (isIpLiteral(host)) throw new IllegalArgumentException("IP literal not allowed: " + host);
-
+        String host = u.getHost().toLowerCase(Locale.ROOT);
         InetAddress[] addrs;
         try {
             addrs = InetAddress.getAllByName(host);
@@ -75,18 +43,34 @@ public final class SafeUrl {
         return u;
     }
 
-    private static boolean isIpLiteral(String host) {
-        if (host.matches("[0-9]+(\\.[0-9]+)*")) return true;  // 十进制整数写法 / 点分四段
-        if (host.startsWith("0x")) return true;               // 0x7f000001
-        if (host.indexOf(':') >= 0 || host.startsWith("[")) return true;  // IPv6
-        return false;
+    // 只信任支持的服务品牌，不给粘贴的分享文字开放任意目的地。
+    // suffix 前必须有域名分隔符；拒绝 userinfo、非常规端口和 IP 字面量。
+    static URL playlistTarget(URL url) throws Exception {
+        String scheme = url.getProtocol().toLowerCase(Locale.ROOT);
+        int port = url.getPort();
+        if ((!scheme.equals("https") && !scheme.equals("http"))
+                || (port != -1 && port != (scheme.equals("https") ? 443 : 80))
+                || url.getUserInfo() != null) throw new IllegalArgumentException("歌单链接不受支持");
+        String host = url.getHost().toLowerCase(Locale.ROOT);
+        if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+        if (playlistProvider(host) == null) throw new IllegalArgumentException("歌单链接域名不受支持");
+        String file = url.getFile() + (url.getRef() == null ? "" : "#" + url.getRef());
+        return new URL("https", host, file);
     }
 
-    /**
-     * 私有/特殊网段黑名单。InetAddress 自带的 isSiteLocalAddress() 只覆盖 RFC1918 的
-     * 10/8 与 172.16/12，192.168/16 在 Java 里算 link-local；CGNAT、100.64/10、
-     * 192.0.0.0/24、198.18/15 等都要手工补。
-     */
+    private static String playlistProvider(String host) {
+        if (hostUnder(host, "163.com")) return "netease";
+        if (hostUnder(host, "qq.com")) return "qq";
+        if (hostUnder(host, "kugou.com")) return "kugou";
+        if (hostUnder(host, "kuwo.cn")) return "kuwo";
+        if (hostUnder(host, "douyin.com") || hostUnder(host, "qishui.com")) return "qishui";
+        return null;
+    }
+
+    private static boolean hostUnder(String host, String domain) {
+        return host.equals(domain) || host.endsWith("." + domain);
+    }
+
     private static boolean isBlocked(InetAddress a) {
         if (a.isLoopbackAddress() || a.isLinkLocalAddress() || a.isSiteLocalAddress()
                 || a.isAnyLocalAddress() || a.isMulticastAddress()) return true;
@@ -99,12 +83,7 @@ public final class SafeUrl {
             if (mapped && (ip[10] & 0xff) == 0xff && (ip[11] & 0xff) == 0xff)
                 return isBlockedV4(ip[12] & 0xff, ip[13] & 0xff, ip[14] & 0xff);
             int b0 = ip[0] & 0xff, b1 = ip[1] & 0xff;
-            if (b0 == 0) {
-                boolean allZero = true;
-                for (int i = 0; i < 16; i++) if (ip[i] != 0) { allZero = false; break; }
-                if (allZero) return true;                       // ::
-                if ((ip[15] & 0xff) == 1) return true;          // ::1
-            }
+            if ((b0 & 0xe0) != 0x20) return true;             // 只接收 IPv6 global unicast
             if ((b0 & 0xfe) == 0xfc) return true;               // fc00::/7 ULA
             if (b0 == 0xfe && (b1 & 0xc0) == 0x80) return true; // fe80::/10
             return false;
@@ -155,8 +134,12 @@ public final class SafeUrl {
         }
         String scheme = next.getProtocol() == null ? "" : next.getProtocol().toLowerCase(Locale.ROOT);
         if (!"http".equals(scheme) && !"https".equals(scheme)) return null;
-        check(next.toString());   // 指向内网时抛异常
-        return next.toString();
+        URL target = playlistTarget(next);
+        String provider = playlistProvider(playlistTarget(new URL(current)).getHost());
+        if (!provider.equals(playlistProvider(target.getHost()))) {
+            throw new IllegalArgumentException("歌单链接跳转到了其他平台");
+        }
+        return target.toString();
     }
 
     /** 安全版 resolveFinalUrl：任何失败都返回当前 URL，保持调用方原有容错语义。 */
@@ -172,6 +155,7 @@ public final class SafeUrl {
                     URL u = c.getURL();
                     return u == null ? cur : u.toString();
                 }
+                if (i == maxRedirects) return cur;
                 cur = next;
             } catch (Exception e) {
                 return cur;
@@ -199,11 +183,7 @@ public final class SafeUrl {
                 if (next != null) { cur = next; continue; }
                 if (code != 200) throw new Exception("HTTP " + code);
                 in = c.getInputStream();
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-                return new String(bos.toByteArray(), "UTF-8");
+                return NetBody.readUtf8(in, 8 * 1024 * 1024);
             } finally {
                 if (in != null) try { in.close(); } catch (Exception ignored) {}
                 c.disconnect();

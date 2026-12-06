@@ -84,8 +84,9 @@ jobs:
         env:
           TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
         run: |
-          if ! printf '%s' "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9._-]+)?$'; then
-            echo "::error::非法 release tag「$TAG」（只接受 vX.Y.Z）"
+          tag_re='^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9._-]+)?$'
+          if [[ ! "$TAG" =~ $tag_re ]]; then
+            echo "::error::非法 release tag（只接受 vX.Y.Z）"
             exit 1
           fi
           echo "✔ release tag 校验通过：$TAG"
@@ -165,19 +166,18 @@ jobs:
         env:
           TAGS: ${{ github.event.inputs.tags }}
         run: |
-          # 每个逗号分隔项都必须是 vX.Y.Z 形式的发行版 tag；空白项忽略。
-          # 用 grep -qvE 判定「是否存在非法项」，它的退出码直接决定 step 成败：
-          # 全部合法 → grep 返回 1 → ! 取反后为 0 → 通过；有非法项 → 报错退出。
-          # 这里刻意不用 while 循环：循环在管道子 shell 里，变量传不回父 shell，
-          # 早先那种写法会让非法 tag 静默放行。
-          if printf '%s' "$TAGS" | tr ',' '\n' \
-                | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' \
-                | grep -v '^$' \
-                | grep -qvE '^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9._-]+)?$'; then
-            echo "::error::prune 目标含非法 tag（只接受 vX.Y.Z），已中止"
+          tag_re='^[[:blank:]]*v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9._-]+)?[[:blank:]]*$'
+          if [[ "$TAGS" == *$'\n'* || "$TAGS" == *$'\r'* || "$TAGS" == *, ]]; then
+            echo "::error::prune 目标必须为单行、以逗号分隔的版本号"
             exit 1
           fi
-          echo "✔ prune 目标格式校验通过：$(echo "$TAGS" | tr ',' ' ')"
+          IFS=, read -ra targets <<< "$TAGS"
+          for tag in "${targets[@]}"; do
+            if [[ ! "$tag" =~ $tag_re ]]; then
+              echo "::error::prune 目标含非法 tag（只接受 vX.Y.Z），已中止"
+              exit 1
+            fi
+          done
       - name: Delete Gitee releases and remote tags
         env:
           TK: ${{ secrets.GITEE_TOKEN }}

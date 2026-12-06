@@ -2256,12 +2256,8 @@ String[] bases = {
 };
 for (String b : bases) {
 try {
-String ttml = httpGet(b + path, null);
+String ttml = httpGet(b + path, null, 512 * 1024);
 if (ttml != null && ttml.contains("<tt")) {
-// CWE-400/CWE-1333：TTML 来自外部 CDN，内容不可信且无大小保证。
-// 正常逐字歌词（数百行）远小于 512KB；超限直接拒绝，避免下面的正则在超大
-// 输入上做平方级回溯，也避免 HashMap/ArrayList 无限膨胀。
-if (ttml.length() > 512 * 1024) continue;
 String lrc = ttmlToLrc(ttml);
 if (lrc != null) {
 LrcPack p = new LrcPack(lrc);
@@ -2401,6 +2397,7 @@ int close = s.indexOf("</span>", m.end());
 if (close < 0) break;
 out.append(s, pos, start);
 pos = close + "</span>".length();
+m.region(pos, s.length());
 }
 out.append(s, pos, s.length());
 return out.toString();
@@ -2443,6 +2440,10 @@ return (long) ((hr * 3600 + min * 60) * 1000 + sec * 1000);
 }
 
 static String httpGet(String url, String referer) throws Exception {
+return httpGet(url, referer, 0);
+}
+
+private static String httpGet(String url, String referer, int limit) throws Exception {
 if (url.startsWith("http://")) url = "https://" + url.substring(7); // 与 ImgLoader/PlaylistImport 同口径
 HttpURLConnection c = null;
 try {
@@ -2454,6 +2455,10 @@ if (referer != null) c.setRequestProperty("Referer", referer);
 int code = c.getResponseCode();
 java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
 if (in == null) throw new Exception("HTTP " + code + "（无响应体）");
+if (limit > 0) {
+try { return NetBody.readUtf8(in, limit); }
+finally { in.close(); }
+}
 BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
 StringBuilder sb = new StringBuilder();
 String line;

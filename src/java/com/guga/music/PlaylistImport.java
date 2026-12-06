@@ -69,8 +69,8 @@ return p;
 
 // CWE-400：detect() 一次会调用 find() 十几次，原来每次都 Pattern.compile，
 // 同一批正则被反复编译、产生大量临时对象。这里按 regex 字符串缓存已编译的 Pattern。
-// 正则全部是硬编码字面量（最多 18 个），用普通 HashMap 即可，无无界增长风险。
-private static final java.util.Map<String, Pattern> PATTERN_CACHE = new java.util.HashMap<>();
+// 正则全部是硬编码字面量；界面识别和后台导入可能同时调用。
+private static final java.util.Map<String, Pattern> PATTERN_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 
 private static String find(String text, String regex) {
 Pattern p = PATTERN_CACHE.get(regex);
@@ -125,7 +125,7 @@ id = find(probe, "playlist_detail/(\\d+)");
 if (id == null) id = find(probe, "[?&]pid=(\\d+)");
 if (id != null) { d.platform = "kuwo"; d.id = id; return d; }
 }
-if (probe.contains("qishui")) {
+if (probe.contains("qishui") || probe.contains("v.douyin.com")) {
 d.platform = "qishui";
 d.id = find(probe, "playlist_id=(\\d+)");
 if (d.id == null) d.id = find(probe, "/s/([A-Za-z0-9]+)");
@@ -472,7 +472,7 @@ String fin = resolveFinalUrl(shareUrl);
 if (fin != null && !fin.isEmpty() && fin.contains("playlist_id=")) page = fin;
 String api = page + (page.contains("?") ? "&" : "?") + "__loader=playlist_page&__ssrDirect=true";
 JSONObject root;
-try { root = new JSONObject(httpGet(api, "https://music.douyin.com/")); }
+try { root = parseQishuiObject(httpGet(api, "https://music.douyin.com/")); }
 catch (Exception e) { return fetchQishuiHtml(shareUrl); }
 JSONArray medias = root.optJSONArray("medias");
 if (medias == null || medias.length() == 0) return fetchQishuiHtml(shareUrl);
@@ -512,14 +512,8 @@ int marker = html.indexOf("_ROUTER_DATA");
 if (marker < 0) throw new Exception("汽水页面结构已变化，暂时解析不了这个链接");
 int brace = html.indexOf('{', marker);
 if (brace < 0) throw new Exception("汽水页面数据不完整");
-int depth = 0, end = -1;
-for (int i = brace; i < html.length(); i++) {
-char ch = html.charAt(i);
-if (ch == '{') depth++;
-else if (ch == '}') { depth--; if (depth == 0) { end = i; break;}}
-}
-if (end < 0) throw new Exception("汽水页面数据不完整");
-JSONObject root = new JSONObject(html.substring(brace, end + 1));
+int end = qishuiObjectEnd(html, brace);
+JSONObject root = parseQishuiObject(html.substring(brace, end));
 Parsed out = new Parsed();
 out.platform = "qishui";
 out.title = "汽水音乐歌单";
@@ -538,6 +532,54 @@ return out;
 // 分享页）会把调用栈压爆导致 StackOverflowError。加深度上限；正常歌单 JSON
 // 深度不超过 6（root→list→item→artists→name），32 足够宽松。
 private static final int MAX_JSON_DEPTH = 32;
+
+static JSONObject parseQishuiObject(String json) throws Exception {
+// Use Android's strict streaming reader first, so parsing the object tree never
+// recurses before the nesting check. Skip scalar values without retaining them.
+try (android.util.JsonReader reader = new android.util.JsonReader(new java.io.StringReader(json))) {
+if (reader.peek() != android.util.JsonToken.BEGIN_OBJECT) throw new Exception("歌单结构无效");
+checkJsonDepth(reader, 0);
+if (reader.peek() != android.util.JsonToken.END_DOCUMENT) throw new Exception("歌单结构无效");
+}
+return new JSONObject(json);
+}
+
+private static void checkJsonDepth(android.util.JsonReader reader, int depth) throws Exception {
+switch (reader.peek()) {
+case BEGIN_OBJECT:
+if (depth >= MAX_JSON_DEPTH) throw new Exception("歌单结构层级过深");
+reader.beginObject();
+while (reader.hasNext()) {
+reader.nextName();
+checkJsonDepth(reader, depth + 1);
+}
+reader.endObject();
+break;
+case BEGIN_ARRAY:
+if (depth >= MAX_JSON_DEPTH) throw new Exception("歌单结构层级过深");
+reader.beginArray();
+while (reader.hasNext()) checkJsonDepth(reader, depth + 1);
+reader.endArray();
+break;
+default: reader.skipValue();
+}
+}
+
+private static int qishuiObjectEnd(String html, int start) throws Exception {
+int depth = 0;
+boolean quoted = false, escaped = false;
+for (int i = start; i < html.length(); i++) {
+char c = html.charAt(i);
+if (quoted) {
+if (escaped) escaped = false;
+else if (c == '\\') escaped = true;
+else if (c == '"') quoted = false;
+} else if (c == '"') quoted = true;
+else if (c == '{') depth++;
+else if (c == '}' && --depth == 0) return i + 1;
+}
+throw new Exception("汽水页面数据不完整");
+}
 
 private static void collectTracks(Object node, Parsed out, Set<String> seen) {
 collectTracks(node, out, seen, 0);
