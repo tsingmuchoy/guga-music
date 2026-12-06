@@ -2456,7 +2456,8 @@ int code = c.getResponseCode();
 java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
 if (in == null) throw new Exception("HTTP " + code + "（无响应体）");
 if (limit > 0) {
-try { return NetBody.readUtf8(in, limit); }
+// 与此前 readLine 拼接保持一致，保留歌词内部空格但移除 XML 换行。
+try { return NetBody.readUtf8(in, limit).replace("\r", "").replace("\n", ""); }
 finally { in.close(); }
 }
 BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));

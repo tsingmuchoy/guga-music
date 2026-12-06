@@ -86,7 +86,9 @@ public final class GlassRegressionTest extends Instrumentation {
         String ttml = "<tt><body><p begin=\"00:01.000\"><span begin=\"00:01.000\">青木</span>"
                 + "<span ttm:role=\"x-translation\">translation</span>"
                 + "<span ttm:role=\"x-roman\">romaji</span></p>"
-                + "<p begin=\"00:02.000\">第二句</p></body></tt>";
+                + "<p begin=\"00:02.000\">第二句</p>"
+                + "<p begin=\"00:03.000\">第三句</p><p begin=\"00:04.000\">第四句</p>"
+                + "<p begin=\"00:05.000\">第五句</p></body></tt>";
         String lrc = (String) matcher.invoke(null, ttml);
         check(lrc != null && lrc.contains("青木") && lrc.contains("第二句")
                 && !lrc.contains("translation") && !lrc.contains("romaji"), "TTML line parsing");
