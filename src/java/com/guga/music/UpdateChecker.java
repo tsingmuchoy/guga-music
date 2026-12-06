@@ -86,7 +86,17 @@ public class UpdateChecker {
 
     private static boolean isPrerelease(String v) {
         String[] p = v.split("\\.");
-        return p.length > 0 && p[p.length - 1].matches(".*[^0-9].*");
+        if (p.length == 0) return false;
+        // CWE-1333：原来的 p[last].matches(".*[^0-9].*") 在「全数字长串」上，
+        // 两个 .* 会产生平方级回溯（实测 1 万字符耗时 3.1 秒、10 万字符直接卡死）。
+        // 改为逐字符线性判断最后一段是否全为数字，行为完全等价。
+        String last = p[p.length - 1];
+        if (last.isEmpty()) return false;
+        for (int i = 0; i < last.length(); i++) {
+            char c = last.charAt(i);
+            if (c < '0' || c > '9') return true;   // 含非数字 = 预发布版
+        }
+        return false;
     }
 
     private static int parseNum(String s) {

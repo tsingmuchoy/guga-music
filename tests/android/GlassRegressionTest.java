@@ -34,6 +34,7 @@ public final class GlassRegressionTest extends Instrumentation {
             onMainChecked(this::testCaptureAndLifecycle);
             onMainChecked(this::testVectorControls);
             onMainChecked(this::testSurfacesAndLegacyIds);
+            testImportAndLyricsSafety();
             testPlaybackLyrics();
             onMainChecked(this::testVivoLyricsExtras);
             testPlaybackGlass();
@@ -43,12 +44,55 @@ public final class GlassRegressionTest extends Instrumentation {
             // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
             //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
             for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
-            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, shader, playback lyrics, scrolling glass, queue edge and glass coverage, theme picker, theme screenshots\n");
+            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, shader, import and lyric limits, playback lyrics, scrolling glass, queue edge and glass coverage, theme picker, theme screenshots\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "FAIL: " + android.util.Log.getStackTraceString(error));
             finish(Activity.RESULT_CANCELED, result);
         }
+    }
+
+    private void testImportAndLyricsSafety() throws Exception {
+        String song = "盐城 [现场] {安可}";
+        String data = "{\"name\":\"" + song + "\",\"artists\":[{\"name\":\"测试歌手\"}]}";
+        check(song.equals(PlaylistImport.parseQishuiObject(data).getString("name")), "normal qishui JSON");
+        check("qishui".equals(PlaylistImport.detect(
+                "汽水音乐 https://music.douyin.com/qishui/share/playlist?playlist_id=123456").platform),
+                "normal qishui share");
+        check("netease".equals(PlaylistImport.detect(
+                "https://music.163.com/#/playlist?id=123456").platform), "normal netease share");
+        java.net.URL official = SafeUrl.playlistTarget(new java.net.URL(
+                "http://music.163.com/#/playlist?id=123456"));
+        check("https".equals(official.getProtocol()) && "/playlist?id=123456".equals(official.getRef()),
+                "playlist target loses fragment");
+        try {
+            SafeUrl.playlistTarget(new java.net.URL("https://music.example.org/playlist"));
+            throw new AssertionError("unsupported playlist provider accepted");
+        } catch (IllegalArgumentException expected) { /* no network accessed */ }
+
+        byte[] word = "歌".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        check("歌".equals(NetBody.readUtf8(new java.io.ByteArrayInputStream(word), word.length)),
+                "exact UTF-8 byte limit");
+        java.io.ByteArrayInputStream larger = new java.io.ByteArrayInputStream(new byte[64]);
+        try {
+            NetBody.readUtf8(larger, 12);
+            throw new AssertionError("body limit not enforced");
+        } catch (java.io.IOException expected) {
+            check(larger.available() == 51, "body was read beyond first excess byte");
+        }
+
+        java.lang.reflect.Method matcher = Lyrics.class.getDeclaredMethod("ttmlToLrc", String.class);
+        matcher.setAccessible(true);
+        String ttml = "<tt><body><p begin=\"00:01.000\"><span begin=\"00:01.000\">青木</span>"
+                + "<span ttm:role=\"x-translation\">translation</span>"
+                + "<span ttm:role=\"x-roman\">romaji</span></p>"
+                + "<p begin=\"00:02.000\">第二句</p>"
+                + "<p begin=\"00:03.000\">第三句</p><p begin=\"00:04.000\">第四句</p>"
+                + "<p begin=\"00:05.000\">第五句</p></body></tt>";
+        String lrc = (String) matcher.invoke(null, ttml);
+        check(lrc != null && lrc.contains("青木") && lrc.contains("第二句")
+                && !lrc.contains("translation") && !lrc.contains("romaji"), "TTML line parsing");
+        check(UpdateChecker.cmp("1.54.11-rc", "1.54.11") < 0, "stable newer than prerelease");
     }
 
     private void onMainChecked(Runnable action) {

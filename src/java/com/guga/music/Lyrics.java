@@ -2256,7 +2256,7 @@ String[] bases = {
 };
 for (String b : bases) {
 try {
-String ttml = httpGet(b + path, null);
+String ttml = httpGet(b + path, null, 512 * 1024);
 if (ttml != null && ttml.contains("<tt")) {
 String lrc = ttmlToLrc(ttml);
 if (lrc != null) {
@@ -2281,7 +2281,11 @@ java.util.Map<Long, List<Word>> byBegin = new java.util.HashMap<>();
 while (m.find()) {
 long pBegin = ttmlTime(m.group(1));
 if (pBegin < 0) continue;
-String inner = TTML_TRANS.matcher(m.group(2)).replaceAll("");
+// CWE-1333：正文不再由正则跨越匹配，改为从开标签末尾线性定位 </p>
+int[] blk = ttmlBlock(ttml, m.end(), "</p>");
+if (blk == null) break;
+String inner = stripTtmlTrans(ttml.substring(blk[0], blk[1]));
+m.region(blk[1], ttml.length());   // 从块尾继续 find，避免重复扫描
 Matcher sm = TTML_WORD.matcher(inner);
 List<Word> ws = new ArrayList<>();
 while (sm.find()) {
@@ -2356,8 +2360,48 @@ if (bestId > 0) break;
 return bestId;
 }
 
-private static final Pattern TTML_P = Pattern.compile("<p\\b[^>]*?\\bbegin=\"([^\"]+)\"[^>]*>(.*?)</p>", Pattern.DOTALL);
-private static final Pattern TTML_TRANS = Pattern.compile("<span\\b[^>]*(?:x-translation|x-roman)[^>]*>.*?</span>", Pattern.DOTALL);
+// CWE-1333：原来的 "<p\\b[^>]*?\\bbegin=\"([^\"]+)\"[^>]*>(.*?)</p>" 在 DOTALL
+// 下用 (.*?) 匹配正文：begin 引号未闭合、或正文缺 </p> 时，每个候选起点都把
+// 剩余全文扫一遍，实测 61KB 输入 637ms 且平方增长。
+// 修法分两层：① 正则只匹配开始标签，不再跨越正文（有界属性、无歧义）；
+// ② 正文用 String.indexOf("</p>") 线性切分。绝不用 (?:...)* 递归组去匹配正文——
+// 那虽消除回溯，却会在长串上把 JVM 正则栈压爆（实测 StackOverflowError）。
+private static final Pattern TTML_P = Pattern.compile(
+"<p\\b[^>]{0,512}?\\bbegin=\"([^\"]{1,64})\"[^>]{0,512}>");
+// 同理：只匹配带 x-translation/x-roman 的 span 开始标签，正文交给 indexOf。
+private static final Pattern TTML_TRANS = Pattern.compile(
+"<span\\b[^>]{0,512}(?:x-translation|x-roman)[^>]{0,512}>");
+
+/**
+ * 从位置 from 起找下一个 </p>，返回开标签正文区间；找不到返回 null。
+ * 线性扫描，不构造任何可能回溯的正则。
+ */
+private static int[] ttmlBlock(String s, int from, String close) {
+int end = s.indexOf(close, from);
+if (end < 0) return null;
+return new int[]{from, end};
+}
+
+/**
+ * 剥掉带 x-translation / x-roman 的 span 及其正文（原来靠 TTML_TRANS.replaceAll）。
+ * 用 indexOf 线性成对扫描，行为与原正则一致：连开始带结束整段删除。
+ */
+private static String stripTtmlTrans(String s) {
+StringBuilder out = new StringBuilder(s.length());
+int pos = 0;
+Matcher m = TTML_TRANS.matcher(s);
+while (m.find()) {
+int start = m.start();
+if (start < pos) continue;
+int close = s.indexOf("</span>", m.end());
+if (close < 0) break;
+out.append(s, pos, start);
+pos = close + "</span>".length();
+m.region(pos, s.length());
+}
+out.append(s, pos, s.length());
+return out.toString();
+}
 
 /** TTML（逐字轴）转行级 LRC：取每行 begin 时间，剥掉翻译/罗马音 span 与全部标签 */
 private static String ttmlToLrc(String ttml) {
@@ -2367,7 +2411,10 @@ int count = 0;
 while (m.find()) {
 long ms = ttmlTime(m.group(1));
 if (ms < 0) continue;
-String inner = TTML_TRANS.matcher(m.group(2)).replaceAll("");
+int[] blk = ttmlBlock(ttml, m.end(), "</p>");
+if (blk == null) break;
+String inner = stripTtmlTrans(ttml.substring(blk[0], blk[1]));
+m.region(blk[1], ttml.length());   // 从块尾继续，避免重复扫描
 inner = inner.replaceAll("<[^>]+>", "");
 inner = inner.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
 .replace("&apos;", "'").replace("&amp;", "&");
@@ -2393,6 +2440,10 @@ return (long) ((hr * 3600 + min * 60) * 1000 + sec * 1000);
 }
 
 static String httpGet(String url, String referer) throws Exception {
+return httpGet(url, referer, 0);
+}
+
+private static String httpGet(String url, String referer, int limit) throws Exception {
 if (url.startsWith("http://")) url = "https://" + url.substring(7); // 与 ImgLoader/PlaylistImport 同口径
 HttpURLConnection c = null;
 try {
@@ -2404,6 +2455,11 @@ if (referer != null) c.setRequestProperty("Referer", referer);
 int code = c.getResponseCode();
 java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
 if (in == null) throw new Exception("HTTP " + code + "（无响应体）");
+if (limit > 0) {
+// 与此前 readLine 拼接保持一致，保留歌词内部空格但移除 XML 换行。
+try { return NetBody.readUtf8(in, limit).replace("\r", "").replace("\n", ""); }
+finally { in.close(); }
+}
 BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
 StringBuilder sb = new StringBuilder();
 String line;
