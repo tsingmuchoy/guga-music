@@ -140,7 +140,7 @@ s = s.replaceAll("\\s+", " ").trim();
 return s;
 }
 
-private static class Hints {
+static final class Hints {
 String name = "";
 String artist = "";
 final List<String> nameCands = new ArrayList<>();
@@ -1438,16 +1438,7 @@ if (tryKugouKrc(track, hints, r)) { done = true; wsrc = "酷狗KRC"; }
 } catch (Exception ignored) {}
 }
 if (!done) { logWordsVerdict(ctx, track, r, null); return r; }
-StringBuilder sb = new StringBuilder();
-appendHead(sb, r.source, r.song, r.singer);   // 重写缓存也要保住原歌名/歌手头
-sb.append(lrcTextOf(r.lines));
-String ts = extraTextOf(r.lines, true);
-if (ts != null) sb.append("\n#trans:\n").append(ts);
-String rs = extraTextOf(r.lines, false);
-if (rs != null) sb.append("\n#roma:\n").append(rs);
-String wd = serializeWords(r.lines);
-if (wd != null) sb.append("\n#words:\n").append(wd);
-writeFile(cache, sb.toString());
+writeFile(cache, cacheText(r));
 Diag.log(ctx, "🎤 已补齐逐字歌词（" + wsrc + "）《" + track.title + "》");
 logWordsVerdict(ctx, track, r, wsrc);
 } catch (Exception ignored) {}
@@ -1611,52 +1602,134 @@ ref.append(stamp(y.startMs)).append(lt).append("\n");
 return attachYWords(r, yl, ref.toString());
 }
 
-/** 日/韩歌曲补齐译文/罗马音：主歌词缺译/罗马音时，去网易云 v1 接口按歌名歌手找同一首歌，
- *  过时间戳重合率校验才敢贴（防错配），补到后并回缓存、打标记不再重复尝试 */
+private static String cacheText(Result r) {
+StringBuilder sb = new StringBuilder();
+appendHead(sb, r.source, r.song, r.singer);
+sb.append(lrcTextOf(r.lines));
+String ts = extraTextOf(r.lines, true);
+if (ts != null) sb.append("\n#trans:\n").append(ts);
+String rs = extraTextOf(r.lines, false);
+if (rs != null) sb.append("\n#roma:\n").append(rs);
+String words = serializeWords(r.lines);
+if (words != null) sb.append("\n#words:\n").append(words);
+return sb.toString();
+}
+
+interface SupplementLookup {
+LrcPack find(Track original, Hints hints) throws Exception;
+}
+
+private static LrcPack neteaseSupplement(Track track, Hints hints) throws Exception {
+long nid = neteaseBestId(track, hints, true);
+if (nid <= 0) return null;
+JSONObject d = new JSONObject(httpGet(
+"https://music.163.com/api/song/lyric/v1?id=" + nid + "&cp=false&lv=0&kv=0&tv=1&rv=1",
+"https://music.163.com"));
+JSONObject tly = d.optJSONObject("tlyric"), rly = d.optJSONObject("romalrc");
+LrcPack p = new LrcPack(null);
+p.trans = tly == null ? null : tly.optString("lyric");
+p.roma = rly == null ? null : rly.optString("lyric");
+return p;
+}
+
+private static Hints supplementHints(Track track, Result r, LyricsDb.Bind bind) {
+boolean manual = bind != null && sameStr(r.source, bind.label);
+String name = manual && bind.name != null && !bind.name.isEmpty() ? bind.name : r.song;
+String artist = manual && bind.artist != null && !bind.artist.isEmpty() ? bind.artist : r.singer;
+if (name == null || name.trim().isEmpty()) return hintsOf(track);
+Hints h = new Hints();
+h.name = name.trim();
+h.artist = artist == null ? "" : artist.trim();
+h.nameCands.add(h.name);
+if (!h.artist.isEmpty()) h.queries.add(h.name + " " + h.artist);
+h.queries.add(h.name);
+return h;
+}
+
+private static final long SUPPLEMENT_RETRY_MS = 30 * 60 * 1000L;
+private static boolean recentlyTried(File marker, String key) {
+long age = System.currentTimeMillis() - marker.lastModified();
+try { return marker.isFile() && age >= 0 && age < SUPPLEMENT_RETRY_MS
+        && key.equals(readFile(marker).trim()); }
+catch (Exception ignored) { return false; }
+}
+
+/** 旧 .x2 同时挡住两种补齐且永久不过期；新记录按字段、歌词版分别限频。 */
 private static Result maybeEnrich(Context ctx, Track track, Result r, File cache, File dir) {
+return enrichSupplement(ctx, track, r, cache, dir, Lyrics::neteaseSupplement);
+}
+
+static Result enrichSupplement(Context ctx, Track track, Result r, File cache, File dir,
+                               SupplementLookup lookup) {
 try {
 if (r == null || r.lines == null || r.lines.size() < 5) return r;
-if (new File(dir, track.bvid + ".x2").exists()) return r;
 int total = 0, nt = 0, nr = 0;
 boolean foreign = false;
+int axisKey = 1;
 for (Line l : r.lines) {
 if (l.text == null || l.text.trim().isEmpty()) continue;
 total++;
 if (isForeignText(l.text)) foreign = true;
 if (l.trans != null && !l.trans.isEmpty()) nt++;
 if (l.roma != null && !l.roma.isEmpty()) nr++;
+axisKey = 31 * axisKey + (int) l.timeMs;
+axisKey = 31 * axisKey + l.text.hashCode();
 }
 if (!foreign || total == 0) return r;
-boolean wantT = isShowTrans(ctx) && nt * 3 < total;
-boolean wantR = isShowRoma(ctx) && nr * 3 < total;
+if ((!isShowTrans(ctx) || nt * 3 >= total) && (!isShowRoma(ctx) || nr * 3 >= total)) return r;
+LyricsDb.Bind bind = LyricsDb.get(ctx, track.bvid);
+Hints hints = supplementHints(track, r, bind);
+String key = Integer.toHexString(java.util.Objects.hash(r.source, hints.name, hints.artist,
+        bind == null ? null : bind.ref, axisKey));
+File tm = new File(dir, track.bvid + ".x2t"), rm = new File(dir, track.bvid + ".x2r");
+boolean wantT = isShowTrans(ctx) && nt * 3 < total && !recentlyTried(tm, key);
+boolean wantR = isShowRoma(ctx) && nr * 3 < total && !recentlyTried(rm, key);
 if (!wantT && !wantR) return r;
-long nid = neteaseBestId(track, hintsOf(track));
-File mark = new File(dir, track.bvid + ".x2");
-if (nid <= 0) { mark.createNewFile(); return r; }
-JSONObject d = new JSONObject(httpGet(
-"https://music.163.com/api/song/lyric/v1?id=" + nid + "&cp=false&lv=0&kv=0&tv=1&rv=1",
-"https://music.163.com"));
-JSONObject tly = d.optJSONObject("tlyric");
-JSONObject rly = d.optJSONObject("romalrc");
-String t = tly == null ? null : tly.optString("lyric");
-String ro = rly == null ? null : rly.optString("lyric");
+String snapshot;
+synchronized (Lyrics.class) { snapshot = cache.isFile() ? readFile(cache) : null; }
+if (snapshot != null && !samePrimaryLines(r, parseCache(snapshot))) return r;
+LrcPack p;
+try { p = lookup.find(track, hints); }
+catch (Exception ignored) { p = null; }
+synchronized (Lyrics.class) {
+LyricsDb.Bind current = LyricsDb.get(ctx, track.bvid);
+if ((bind == null) != (current == null)
+        || (bind != null && (!sameStr(bind.src, current.src) || !sameStr(bind.ref, current.ref)))
+        || !sameStr(snapshot, cache.isFile() ? readFile(cache) : null)) return r;
 boolean added = false;
-if (wantT && t != null && t.contains("[") && correlate(r.lines, t) >= 0.35) { align(r.lines, t, true); added = true; }
-if (wantR && ro != null && ro.contains("[") && asciiRatio(ro) >= 0.75 && correlate(r.lines, ro) >= 0.5) { align(r.lines, ro, false); added = true; }
-mark.createNewFile();
+if (p != null && wantT && p.trans != null && correlate(r.lines, p.trans) >= 0.35) {
+align(r.lines, p.trans, true); added = true;
+}
+if (p != null && wantR && p.roma != null && asciiRatio(p.roma) >= 0.75
+        && correlate(r.lines, p.roma) >= 0.5) {
+align(r.lines, p.roma, false); added = true;
+}
 if (added) {
-StringBuilder sb = new StringBuilder();
-appendHead(sb, r.source, r.song, r.singer);   // 重写缓存也要保住原歌名/歌手头
-sb.append(lrcTextOf(r.lines));
-String ts = extraTextOf(r.lines, true);
-if (ts != null) sb.append("\n#trans:\n").append(ts);
-String rs = extraTextOf(r.lines, false);
-if (rs != null) sb.append("\n#roma:\n").append(rs);
-writeFile(cache, sb.toString());
+writeSupplementCache(cache, cacheText(r));
 Diag.log(ctx, "🎤 已补齐译文/罗马音（网易云）《" + track.title + "》");
+}
+if (wantT) writeFile(tm, key);
+if (wantR) writeFile(rm, key);
 }
 } catch (Exception ignored) {}
 return r;
+}
+
+private static boolean samePrimaryLines(Result a, Result b) {
+if (b == null || !sameStr(a.source, b.source) || a.lines.size() != b.lines.size()) return false;
+for (int i = 0; i < a.lines.size(); i++) {
+Line x = a.lines.get(i), y = b.lines.get(i);
+if (x.timeMs != y.timeMs || !sameStr(x.text, y.text)) return false;
+}
+return true;
+}
+
+// 保留原缓存直至新副本完整，且与现有的缓存写入串行；不用持锁等网络。
+private static void writeSupplementCache(File file, String text) throws Exception {
+android.util.AtomicFile out = new android.util.AtomicFile(file);
+FileOutputStream stream = out.startWrite();
+try { stream.write(text.getBytes(StandardCharsets.UTF_8)); out.finishWrite(stream); }
+catch (Exception e) { out.failWrite(stream); throw e; }
 }
 
 private static void fetchSubtitles(BiliApi api, Track track, final List<Line>[] box, final Object lock) {
@@ -2325,6 +2398,10 @@ return serializeWords(lines);
 }
 
 private static long neteaseBestId(Track track, Hints hints) throws Exception {
+return neteaseBestId(track, hints, false);
+}
+
+private static long neteaseBestId(Track track, Hints hints, boolean preferMatchedArtist) throws Exception {
 long wantDur = track.durationSec > 0 ? track.durationSec * 1000L : -1;
 long bestId = -1; int bestGroup = 99; long bestDiff = Long.MAX_VALUE;
 for (String q : hints.queries) {
@@ -2342,16 +2419,25 @@ int score = nameScore(sj.optString("name"), hints.nameCands);
 long diff = wantDur > 0 ? Math.abs(sj.optLong("dt") - wantDur) : Long.MAX_VALUE / 2;
 boolean artistHit = false;
 JSONArray ars = sj.optJSONArray("ar");
-if (ars != null && track.title != null) {
+if (ars != null) {
 for (int a = 0; a < ars.length(); a++) {
 String an = ars.getJSONObject(a).optString("name");
-if (an.length() >= 2 && track.title.contains(an)) { artistHit = true; break; }
+if (an.length() >= 2 && ((preferMatchedArtist && normName(an).equals(normName(hints.artist)))
+        || (track.title != null && track.title.contains(an)))) { artistHit = true; break; }
 }
 }
 int group;
+if (!preferMatchedArtist) {
 if (score >= 80) group = 0;
 else if (score == 50 && artistHit) group = 1;
 else if (score == 0 && artistHit && diff <= 5000) group = 2;
+else continue;
+} else if (score == 100 && artistHit) group = 0;
+else if (score == 100) group = 1;
+else if (score >= 80 && artistHit) group = 2;
+else if (score >= 80) group = 3;
+else if (score == 50 && artistHit) group = 4;
+else if (score == 0 && artistHit && diff <= 5000) group = 5;
 else continue;
 if (group < bestGroup || (group == bestGroup && diff < bestDiff)) { bestGroup = group; bestDiff = diff; bestId = id; }
 }
@@ -2491,7 +2577,7 @@ finally { r.close(); }
 return sb.toString();
 }
 
-private static void writeFile(File f, String content) throws Exception {
+private static synchronized void writeFile(File f, String content) throws Exception {
 FileOutputStream out = new FileOutputStream(f);
 out.write(content.getBytes(StandardCharsets.UTF_8));
 out.close();

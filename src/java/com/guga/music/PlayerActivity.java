@@ -115,6 +115,8 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         if (material == ThemeUtil.Material.PAPER || material == ThemeUtil.Material.INK) {
             ivBackdrop.setVisibility(View.GONE);
         } else {
+            EdgeToEdge.extendPlaybackBackdrop(this, ivBackdrop,
+                    findViewById(R.id.playerBackdropDim), findViewById(R.id.playerStatusShade));
             if (android.os.Build.VERSION.SDK_INT >= 31) {
                 ivBackdrop.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
                         45f, 45f, android.graphics.Shader.TileMode.CLAMP));
