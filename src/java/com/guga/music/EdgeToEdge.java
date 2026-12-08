@@ -2,9 +2,11 @@ package com.guga.music;
 
 import android.app.Activity;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.widget.FrameLayout;
 
 /**
  * 顶部沉浸（v1.52.9）：状态栏透明 + 内容延伸到状态栏后方，渐变底衬直通顶边。
@@ -36,5 +38,35 @@ public class EdgeToEdge {
             root.setFitsSystemWindows(true);
             root.requestApplyInsets();
         }
+    }
+
+    /** 播放页用封面作底衬时，只把底衬延伸进状态栏，前景仍按原来的安全区布局。 */
+    static void extendPlaybackBackdrop(Activity activity, View art, View dim, View shade) {
+        FrameLayout root = (FrameLayout) art.getParent();
+        root.setClipToPadding(false);
+        // 本页自行保证深底浅字的对比，避免透明状态栏被系统另加一整条蒙层。
+        if (android.os.Build.VERSION.SDK_INT >= 29)
+            activity.getWindow().setStatusBarContrastEnforced(false);
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x80000000, 0x80000000, Color.TRANSPARENT}));
+        final int fade = Math.round(56 * activity.getResources().getDisplayMetrics().density);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.view.WindowInsets remaining = v.onApplyWindowInsets(insets);
+            int top = v.getPaddingTop();
+            backdropInset(art, top, ViewGroup.LayoutParams.MATCH_PARENT);
+            backdropInset(dim, top, ViewGroup.LayoutParams.MATCH_PARENT);
+            // 前一半为稳定暗底，后半段淡出；拐点不落在状态栏接缝处。
+            backdropInset(shade, top, top == 0 ? 0 : 2 * top + fade);
+            return remaining;
+        });
+        root.requestApplyInsets();
+    }
+
+    private static void backdropInset(View layer, int top, int height) {
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) layer.getLayoutParams();
+        if (params.topMargin == -top && params.height == height) return;
+        params.topMargin = -top;
+        params.height = height;
+        layer.setLayoutParams(params);
     }
 }

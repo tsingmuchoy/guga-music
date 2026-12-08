@@ -35,6 +35,7 @@ public final class GlassRegressionTest extends Instrumentation {
             onMainChecked(this::testVectorControls);
             onMainChecked(this::testSurfacesAndLegacyIds);
             testImportAndLyricsSafety();
+            testSupplementKeepsManualLyric();
             testPlaybackLyrics();
             onMainChecked(this::testVivoLyricsExtras);
             testPlaybackGlass();
@@ -44,7 +45,7 @@ public final class GlassRegressionTest extends Instrumentation {
             // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
             //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
             for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
-            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, shader, import and lyric limits, playback lyrics, scrolling glass, queue edge and glass coverage, theme picker, theme screenshots\n");
+            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, shader, import and lyric limits, romanization cache, playback lyrics, scrolling glass, queue edge and glass coverage, theme picker, theme screenshots\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "FAIL: " + android.util.Log.getStackTraceString(error));
@@ -93,6 +94,86 @@ public final class GlassRegressionTest extends Instrumentation {
         check(lrc != null && lrc.contains("青木") && lrc.contains("第二句")
                 && !lrc.contains("translation") && !lrc.contains("romaji"), "TTML line parsing");
         check(UpdateChecker.cmp("1.54.11-rc", "1.54.11") < 0, "stable newer than prerelease");
+    }
+
+    private void testSupplementKeepsManualLyric() throws Exception {
+        Context ctx = getTargetContext();
+        String bvid = "BVqaRomanization";
+        Track track = new Track(bvid, "视频标题不含实际歌名", "", "上传者", 50);
+        File dir = new File(ctx.getFilesDir(), "lyrics_v5");
+        File cache = new File(dir, bvid + ".lrc");
+        boolean showT = Lyrics.isShowTrans(ctx), showR = Lyrics.isShowRoma(ctx);
+        int oldOffset = Lyrics.offsetOf(ctx, bvid);
+        try {
+            Lyrics.setOffset(ctx, bvid, 6800);
+            Lyrics.setShowTrans(ctx, true);
+            Lyrics.setShowRoma(ctx, false);
+            StringBuilder main = new StringBuilder(), trans = new StringBuilder(), roma = new StringBuilder();
+            for (int i = 1; i <= 5; i++) {
+                String stamp = String.format(java.util.Locale.ROOT, "[00:%02d.000]", i * 2);
+                main.append(stamp).append("よる\n");
+                trans.append(stamp).append("测试译文\n");
+                roma.append(stamp).append("yoru\n");
+            }
+            Lyrics.MCand choice = new Lyrics.MCand();
+            choice.src = "kuwo"; choice.ref = "qa-locked-version";
+            choice.name = "Night Fixture"; choice.artist = "Artist Fixture"; choice.durMs = 50000;
+            Lyrics.LrcPack pack = new Lyrics.LrcPack(main.toString());
+            pack.song = choice.name; pack.singer = choice.artist;
+            pack.words = "2000\t0,400,よ;500,500,る\n";
+            check(Lyrics.applyManual(ctx, bvid, choice, pack), "manual fixture was not saved");
+            check(new File(dir, bvid + ".x2").createNewFile(), "legacy shared marker fixture");
+            Lyrics.Result first = readLyricsCache(cache);
+            check(first.lines.get(0).words != null, "fixture needs valid word timing");
+            final int[] lookups = {0};
+            Lyrics.SupplementLookup lookup = (t, hints) -> {
+                lookups[0]++;
+                check("Night Fixture".equals(hints.name) && "Artist Fixture".equals(hints.artist),
+                        "supplement lookup did not use selected song identity");
+                Lyrics.LrcPack extra = new Lyrics.LrcPack(null);
+                extra.trans = trans.toString();
+                extra.roma = roma.toString();
+                return extra;
+            };
+            Lyrics.enrichSupplement(ctx, track, first, cache, dir, lookup);
+            Lyrics.Result between = readLyricsCache(cache);
+            check("测试译文".equals(between.lines.get(0).trans) && between.lines.get(0).roma == null
+                    && lookups[0] == 1, "translation should not spend romanization retry");
+            Lyrics.setShowRoma(ctx, true);
+            Lyrics.enrichSupplement(ctx, track, between, cache, dir, (t, hints) -> {
+                lookups[0]++;
+                return null;
+            });
+            Lyrics.enrichSupplement(ctx, track, between, cache, dir, lookup);
+            check(lookups[0] == 2 && between.lines.get(0).roma == null, "failed lookup not throttled");
+            File retry = new File(dir, bvid + ".x2r");
+            check(retry.setLastModified(System.currentTimeMillis() - 3600000), "cannot age retry marker");
+            Lyrics.enrichSupplement(ctx, track, between, cache, dir, lookup);
+            Lyrics.Result reopened = readLyricsCache(cache);
+            Lyrics.enrichSupplement(ctx, track, reopened, cache, dir, lookup);
+            check(lookups[0] == 3 && "yoru".equals(reopened.lines.get(0).roma)
+                    && "测试译文".equals(reopened.lines.get(0).trans)
+                    && reopened.lines.get(0).words.size() == 2
+                    && reopened.lines.get(0).words.get(1).startMs == 2500
+                    && Lyrics.offsetOf(ctx, bvid) == 6800
+                    && choice.ref.equals(LyricsDb.get(ctx, bvid).ref), "saved manual lyric and timing changed");
+        } finally {
+            Lyrics.setShowTrans(ctx, showT);
+            Lyrics.setShowRoma(ctx, showR);
+            Lyrics.setOffset(ctx, bvid, oldOffset);
+            LyricsDb.unbind(ctx, bvid);
+            for (String suffix : new String[]{".lrc", ".x2", ".x2t", ".x2r"}) {
+                new File(dir, bvid + suffix).delete();
+            }
+        }
+    }
+
+    private static Lyrics.Result readLyricsCache(File cache) throws Exception {
+        java.lang.reflect.Method read = Lyrics.class.getDeclaredMethod("readFile", File.class);
+        java.lang.reflect.Method parse = Lyrics.class.getDeclaredMethod("parseCache", String.class);
+        read.setAccessible(true);
+        parse.setAccessible(true);
+        return (Lyrics.Result) parse.invoke(null, read.invoke(null, cache));
     }
 
     private void onMainChecked(Runnable action) {
@@ -426,6 +507,17 @@ public final class GlassRegressionTest extends Instrumentation {
                         "unexpected player material");
                 // 高对比彩色背景，不联网；方便人工核对亮暗过渡。
                 android.widget.ImageView backdrop = activity.findViewById(R.id.ivBackdrop);
+                View root = GlassTheme.activityBackdrop(activity);
+                View dim = activity.findViewById(R.id.playerBackdropDim);
+                View shade = activity.findViewById(R.id.playerStatusShade);
+                View toolbar = activity.findViewById(R.id.btnAddList);
+                int[] toolbarPos = new int[2], rootPos = new int[2];
+                toolbar.getLocationOnScreen(toolbarPos);
+                root.getLocationOnScreen(rootPos);
+                check(root.getPaddingTop() > 0 && backdrop.getTop() == 0 && dim.getTop() == 0
+                                && shade.getTop() == 0 && shade.getHeight() > root.getPaddingTop()
+                                && toolbarPos[1] - rootPos[1] >= root.getPaddingTop(),
+                        "cover should fill status area while controls stay below it");
                 backdrop.setImageDrawable(new android.graphics.drawable.GradientDrawable(
                         android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
                         new int[]{0xff202e64, 0xffbf7439, 0xff56687d, 0xff31436c}));
