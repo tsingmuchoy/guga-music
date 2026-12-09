@@ -22,6 +22,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
     private TextView tvTitle, tvAuthor, tvPos, tvDur, btnMode, btnQuality;
     private android.widget.ImageView btnToggle;
     private SeekBar sb;
+    private FlowTrackDrawable flowTrack;
     private ListView lvQueue;
     private LyricsView lyView;
     private android.widget.LinearLayout llQualityChips;
@@ -78,6 +79,9 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         }
         if (sb.getMax() != duration) sb.setMax(duration);
         if (sb.getProgress() != position) sb.setProgress(position);
+        if (flowTrack != null && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            flowTrack.setPosition(position);
+        }
         showPosition(position, false);
         showDuration(duration);
     }
@@ -580,10 +584,18 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         track.setColor(ThemeUtil.color(this, R.attr.gTrack));
         track.setCornerRadius(2 * den);
         track.setSize(-1, barH);
-        android.graphics.drawable.GradientDrawable fill = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, ThemeUtil.gradColors(this));
-        fill.setCornerRadius(2 * den);
-        fill.setSize(-1, barH);
+        int[] colors = ThemeUtil.gradColors(this);
+        android.graphics.drawable.Drawable fill;
+        if (ThemeUtil.effective(this).usesRefraction()) {
+            flowTrack = new FlowTrackDrawable(colors);
+            fill = flowTrack;
+        } else {
+            android.graphics.drawable.GradientDrawable gradient = new android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, colors);
+            gradient.setCornerRadius(2 * den);
+            gradient.setSize(-1, barH);
+            fill = gradient;
+        }
         android.graphics.drawable.ClipDrawable clip = new android.graphics.drawable.ClipDrawable(
                 fill, android.view.Gravity.LEFT, android.graphics.drawable.ClipDrawable.HORIZONTAL);
         android.graphics.drawable.LayerDrawable ld = new android.graphics.drawable.LayerDrawable(

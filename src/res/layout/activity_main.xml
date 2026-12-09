@@ -377,7 +377,8 @@
                     android:maxLines="1"
                     android:text="Apollo · 点一首歌"
                     android:textColor="?attr/gTextPri"
-                    android:textSize="14sp" />
+                    android:fontFamily="sans-serif-medium"
+                    android:textSize="15sp" />
 
                 <ImageView
                     android:id="@+id/btnMiniToggle"
