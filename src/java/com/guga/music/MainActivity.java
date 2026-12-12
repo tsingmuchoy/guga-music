@@ -501,6 +501,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private void styleTabs(int sel) {
         for (int k = 0; k < 4; k++) {
             boolean on = k == sel;
+            tabViews[k].setSelected(on);
             int res = k == 1 && on ? R.drawable.ic_tab_fav_fill : TAB_ICONS[k];
             tabIcons[k].setImageResource(res);
             tabIcons[k].setColorFilter(ThemeUtil.color(this, on ? R.attr.gAccent : R.attr.gTextSec),
@@ -1543,6 +1544,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     @Override
     public void onStateChanged(boolean playing) {
+        btnMiniToggle.setContentDescription(playing ? "暂停" : "播放");
         btnMiniToggle.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
     }
 

@@ -133,6 +133,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         tvPos = findViewById(R.id.tvPos);
         tvDur = findViewById(R.id.tvDur);
         btnToggle = findViewById(R.id.btnToggle);
+        IconUtil.inline(findViewById(R.id.btnAddList), R.drawable.ic_plus, 18);
         btnMode = findViewById(R.id.btnMode);
         btnQuality = findViewById(R.id.btnQuality);
         llQualityChips = findViewById(R.id.llQualityChips);
@@ -574,9 +575,8 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
 
     private void setupGradientChrome() {
         float den = getResources().getDisplayMetrics().density;
-        btnToggle.setBackground(null);
         btnToggle.setImageTintList(null);
-        btnToggle.setImageDrawable(ThemeUtil.gradientIcon(this, R.drawable.ic_play, 30));
+        btnToggle.setImageDrawable(ThemeUtil.gradientIcon(this, R.drawable.ic_play, 34));
         sb.setProgressTintList(null);
         sb.setThumbTintList(null);
         int barH = (int) (4 * den);
@@ -686,6 +686,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         PlayerService s = PlayerService.get();
         int mode = s == null ? PlayerService.MODE_SEQ : s.getMode();
         btnMode.setText(modeName(mode).replace("播放", ""));
+        btnMode.setContentDescription("播放模式：" + modeName(mode));
         int icon = mode == PlayerService.MODE_LOOP ? R.drawable.ic_repeat_one
                 : mode == PlayerService.MODE_SHUFFLE ? R.drawable.ic_shuffle : R.drawable.ic_sequence;
         IconUtil.above(btnMode, icon, R.attr.gAccent, 2);
@@ -804,7 +805,8 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
 
     @Override
     public void onStateChanged(boolean playing) {
-        btnToggle.setImageDrawable(ThemeUtil.gradientIcon(this, playing ? R.drawable.ic_pause : R.drawable.ic_play, 30));
+        btnToggle.setContentDescription(playing ? "暂停" : "播放");
+        btnToggle.setImageDrawable(ThemeUtil.gradientIcon(this, playing ? R.drawable.ic_pause : R.drawable.ic_play, 34));
         refreshQuality(); // 流一就绪就把音质显示刷新成实际档位
         if (discSpin != null) {
             if (playing) discSpin.resume();

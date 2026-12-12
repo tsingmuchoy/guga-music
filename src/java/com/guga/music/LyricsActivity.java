@@ -143,6 +143,9 @@ public class LyricsActivity extends Activity {
         btnFix = findViewById(R.id.btnFixLyrics);
         btnManual = findViewById(R.id.btnManualLyrics);
         btnOffset = findViewById(R.id.btnOffsetLyrics);
+        IconUtil.inline(btnManual, R.drawable.ic_target, 18);
+        IconUtil.inline(btnFix, R.drawable.ic_reset, 18);
+        refreshOffsetBtn();
         lv = findViewById(R.id.lvLyrics);
         btnFollow = findViewById(R.id.btnFollowLyrics);
         // 用户定：歌词滚动不显示右侧滚动条——切行跟随与手动滑动都不出白边（布局 scrollbars=none + 代码双保险）
@@ -221,9 +224,11 @@ public class LyricsActivity extends Activity {
 
     private void refreshOffsetBtn() {
         if (btnOffset == null) return;
-        btnOffset.setText(curOffsetMs == 0 ? "歌词偏移"
-                : "歌词偏移（" + (curOffsetMs > 0 ? "+" : "")
-                + String.format(java.util.Locale.CHINA, "%.1f", curOffsetMs / 1000.0) + "s）");
+        String offset = curOffsetMs == 0 ? "" : (curOffsetMs > 0 ? "+" : "")
+                + String.format(java.util.Locale.CHINA, "%.1f s", curOffsetMs / 1000.0);
+        IconUtil.inline(btnOffset, offset.isEmpty() ? "歌词偏移" : "歌词偏移\n" + offset,
+                R.drawable.ic_timer, 18, false);
+        btnOffset.setContentDescription(offset.isEmpty() ? "歌词偏移" : "歌词偏移 " + offset);
     }
 
     private String fmtOff(int ms) {
