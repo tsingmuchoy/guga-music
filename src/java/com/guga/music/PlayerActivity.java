@@ -573,10 +573,12 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         bmp.setPixels(px, 0, w, 0, 0, w, h);
     }
 
+    private static final int PRIMARY_PLAY_ICON_DP = 38;
+
     private void setupGradientChrome() {
         float den = getResources().getDisplayMetrics().density;
         btnToggle.setImageTintList(null);
-        btnToggle.setImageDrawable(ThemeUtil.gradientIcon(this, R.drawable.ic_play, 34));
+        btnToggle.setImageDrawable(ThemeUtil.gradientIcon(this, R.drawable.ic_play, PRIMARY_PLAY_ICON_DP));
         sb.setProgressTintList(null);
         sb.setThumbTintList(null);
         int barH = (int) (4 * den);
@@ -685,11 +687,14 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
     private void refreshMode() {
         PlayerService s = PlayerService.get();
         int mode = s == null ? PlayerService.MODE_SEQ : s.getMode();
-        btnMode.setText(modeName(mode).replace("播放", ""));
         btnMode.setContentDescription("播放模式：" + modeName(mode));
         int icon = mode == PlayerService.MODE_LOOP ? R.drawable.ic_repeat_one
                 : mode == PlayerService.MODE_SHUFFLE ? R.drawable.ic_shuffle : R.drawable.ic_sequence;
-        IconUtil.above(btnMode, icon, R.attr.gAccent, 2);
+        // Put icon and label together on the transport axis, not at opposite
+        // ends of the view as a compound top drawable and a centered label.
+        String label = mode == PlayerService.MODE_LOOP ? "单曲"
+                : mode == PlayerService.MODE_SHUFFLE ? "随机" : "顺序";
+        IconUtil.inline(btnMode, label, icon, 19, false);
         ThemeUtil.gradientText(btnMode);
     }
 
@@ -806,7 +811,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
     @Override
     public void onStateChanged(boolean playing) {
         btnToggle.setContentDescription(playing ? "暂停" : "播放");
-        btnToggle.setImageDrawable(ThemeUtil.gradientIcon(this, playing ? R.drawable.ic_pause : R.drawable.ic_play, 34));
+        btnToggle.setImageDrawable(ThemeUtil.gradientIcon(this, playing ? R.drawable.ic_pause : R.drawable.ic_play, PRIMARY_PLAY_ICON_DP));
         refreshQuality(); // 流一就绪就把音质显示刷新成实际档位
         if (discSpin != null) {
             if (playing) discSpin.resume();
