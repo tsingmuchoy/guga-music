@@ -584,6 +584,9 @@ public final class GlassRegressionTest extends Instrumentation {
         android.content.SharedPreferences ui = getTargetContext().getSharedPreferences("ui", Context.MODE_PRIVATE);
         String previousTheme = ui.getString("theme_id", null);
         ThemeUtil.setTheme(getTargetContext(), "rainbow");
+        // Launch the final themed player once; otherwise onResume recreates the Activity
+        // under the live screenshot and the captured window may not own the fixture.
+        ThemeUtil.consumeDirty(getTargetContext());
         Intent intent = new Intent(getTargetContext(), PlayerActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Activity activity = startActivitySync(intent);
@@ -684,41 +687,54 @@ public final class GlassRegressionTest extends Instrumentation {
             sendTouch(handle, now, now, android.view.MotionEvent.ACTION_DOWN, 10, 4);
             sendTouch(handle, now, now + 60, android.view.MotionEvent.ACTION_UP, 10, 4);
         });
-        expectOnMain(() -> queue.isLensOn() && flow.isApplied() && list.getChildCount() > 3,
+        expectOnMain(() -> list.hasWindowFocus() && list.isShown() && queue.isLensOn()
+                        && flow.isApplied() && list.getChildCount() > 3,
                 "expanded queue did not enable glass and list-edge bend");
         Thread.sleep(320);
         int[] pos = new int[2], wh = new int[2];
-        runOnMainSync(() -> {
+        awaitQueueFrame(list, () -> {
             list.getLocationOnScreen(pos);
             wh[0] = list.getWidth(); wh[1] = list.getHeight();
             flow.setEnabled(false);
         });
-        Thread.sleep(260);
         Bitmap plain = getUiAutomation().takeScreenshot();
         Bitmap bent = null, moved = null;
         try {
-            runOnMainSync(() -> flow.setEnabled(true));
-            Thread.sleep(300);
+            awaitQueueFrame(list, () -> flow.setEnabled(true));
             bent = getUiAutomation().takeScreenshot();
             check(plain != null && bent != null, "queue glass frames missing");
+            saveGlassFrame(activity, "queue-glass-without-bend", plain);
+            saveGlassFrame(activity, "queue-glass-before-scroll", bent);
             float edge = colorDelta(plain, bent, pos[0] + wh[0] / 4, pos[1] + 1,
                     wh[0] / 2, Math.max(2, (int)(6 * density)));
             float center = colorDelta(plain, bent, pos[0] + wh[0] / 4, pos[1] + wh[1] / 2,
                     wh[0] / 2, Math.max(2, (int)(6 * density)));
             check(edge > 4f && center < 3f, "queue edge not localized: " + edge + " vs center " + center);
-            runOnMainSync(() -> list.scrollListBy((int)(23 * density)));
-            Thread.sleep(340);
+            awaitQueueFrame(list, () -> list.scrollListBy((int)(23 * density)));
             moved = getUiAutomation().takeScreenshot();
             check(moved != null && colorDelta(bent, moved, pos[0] + wh[0] / 4, pos[1] + 2,
                     wh[0] / 2, (int)(14 * density)) > 8f, "queue scrolling did not refresh refraction");
             check(flow.isApplied(), "queue lost its refraction while scrolling");
-            saveGlassFrame(activity, "queue-glass-before-scroll", bent);
             saveGlassFrame(activity, "queue-glass-after-scroll", moved);
         } finally {
             if (plain != null) plain.recycle();
             if (bent != null) bent.recycle();
             if (moved != null) moved.recycle();
         }
+    }
+
+    // The RenderNode effect is committed asynchronously. Keep the same visible window
+    // and wait for the actual next hardware frame before comparing its captured pixels.
+    private void awaitQueueFrame(View list, Runnable change) throws Exception {
+        java.util.concurrent.CountDownLatch committed = new java.util.concurrent.CountDownLatch(1);
+        onMainChecked(() -> {
+            check(list.hasWindowFocus() && list.isShown(), "queue fixture lost foreground window");
+            list.getViewTreeObserver().registerFrameCommitCallback(committed::countDown);
+            change.run();
+            list.invalidate();
+        });
+        check(committed.await(4, java.util.concurrent.TimeUnit.SECONDS), "queue hardware frame did not commit");
+        Thread.sleep(80);
     }
 
     private static float colorDelta(Bitmap a, Bitmap b, int x0, int y0, int width, int height) {
