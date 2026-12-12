@@ -36,6 +36,59 @@
             android:textSize="14sp" />
 
         <LinearLayout
+            android:id="@+id/llGlassClarity"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="6dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvGlassClarity"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:labelFor="@+id/seekGlassClarity"
+                android:textColor="?attr/gTextPri"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <FrameLayout
+                android:id="@+id/glassClarityPreview"
+                android:layout_width="match_parent"
+                android:layout_height="80dp"
+                android:layout_marginTop="8dp"
+                android:importantForAccessibility="noHideDescendants" />
+
+            <SeekBar
+                android:id="@id/seekGlassClarity"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:max="20"
+                android:contentDescription="玻璃通透度，从磨砂到清透"
+                android:progressTint="?attr/gAccent"
+                android:thumbTint="?attr/gAccent" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="左侧更磨砂，右侧更清透。只改变玻璃，不影响文字。"
+                android:textColor="?attr/gTextSec"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvGlassLegacy"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="此系统使用兼容玻璃样式；实时折射、色散和通透度调节需要 Android 13 或更新版本。"
+            android:textColor="?attr/gTextSec"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <LinearLayout
             android:id="@+id/llThemes"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

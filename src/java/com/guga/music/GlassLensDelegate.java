@@ -26,7 +26,6 @@ public class GlassLensDelegate {
     private float cornerDp;
     private int tintArgb;
     private float frost;
-    private int sampleMarginPx;
     private View rimView;
     private int savedRimVisibility;
     private ViewOutlineProvider savedOutlineProvider;
@@ -67,25 +66,11 @@ public class GlassLensDelegate {
         if (enable && Build.VERSION.SDK_INT >= 33 && backdrop != null && backdrop != host) {
             if (on && backdropSource == backdrop) return; // 幂等：重复绑定不再重建
             float d = host.getResources().getDisplayMetrics().density;
-            boolean clear = ThemeUtil.intAttr(host.getContext(), R.attr.gGlassMode, 0) == 1;
-            // 所有玻璃都用平滑弧面；大面板有更宽的弧边，小芯片由短边自动限制。
-            float bevelDp = host instanceof GlassBarLayout ? 14f
-                    : (host instanceof GlassLinearLayout || host instanceof GlassScrollView) ? 20f : 12f;
-            float blurDp = (clear ? 1.8f : 2.35f) + 2.1f * frost;
-            sampleMarginPx = (int) ((blurDp * 2.6f + 3f) * d + 0.5f);
-            LiquidGlassLens l = new LiquidGlassLens(
-                    cornerDp * d,
-                    bevelDp * d,
-                    bevelDp * 0.55f * d,           // 不让采样折回叠影，宽边缘上仍能看见折曲
-                    -1f,                           // 平滑曲面剖面
-                    0f,                           // 不拆成 RGB 边纹，也少两个纹理采样
-                    blurDp * d,
-                    clear ? 0.57f : 0.54f,
-                    -0.5f, -0.866f,
-                    6f * d, 1.04f);
+            float bevelDp = host instanceof GlassBarLayout ? 18f
+                    : (host instanceof GlassLinearLayout || host instanceof GlassScrollView) ? 22f : 13f;
+            LiquidGlassLens l = new LiquidGlassLens(cornerDp, bevelDp, d, frost,
+                    ThemeUtil.color(host.getContext(), R.attr.gSurface));
             l.setTint(tintArgb);
-            l.setSurfaceColor(ThemeUtil.color(host.getContext(), R.attr.gSurface));
-            l.setFrost(frost * 0.105f);
             if (!l.prepare()) {
                 revert(host);
                 return;
@@ -127,7 +112,7 @@ public class GlassLensDelegate {
         try {
             // 编辑框和日志面板可滚动；玻璃固定在视口，而不是随它自己的文字一起移走。
             canvas.translate(host.getScrollX(), host.getScrollY());
-            if (lens.draw(canvas, host, backdropSource, sampleMarginPx)) return true;
+            if (lens.draw(canvas, host, backdropSource, GlassTheme.clarity(host.getContext()))) return true;
         } catch (RuntimeException e) {
             // 设备的硬件效果不可用时保留静态背景。
         } finally {
