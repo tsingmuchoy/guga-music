@@ -344,8 +344,8 @@
             android:id="@+id/llMini"
             android:layout_width="match_parent"
             android:layout_height="64dp"
-            android:layout_marginLeft="10dp"
-            android:layout_marginRight="10dp"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="10dp"
             android:layout_marginTop="6dp"
             android:layout_marginBottom="4dp"
             android:background="@drawable/bg_bar_glass"
@@ -358,20 +358,20 @@
                 android:layout_height="match_parent"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingLeft="10dp"
-                android:paddingRight="6dp">
+                android:paddingStart="10dp"
+                android:paddingEnd="8dp">
 
                 <ImageView
                     android:id="@+id/ivMiniCover"
                     android:layout_width="44dp"
                     android:layout_height="44dp"
-                    android:contentDescription="封面" />
+                    android:importantForAccessibility="no" />
 
                 <TextView
                     android:id="@+id/tvMiniTitle"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginLeft="10dp"
+                    android:layout_marginStart="10dp"
                     android:layout_weight="1"
                     android:ellipsize="end"
                     android:maxLines="1"
@@ -384,7 +384,9 @@
                     android:id="@+id/btnMiniToggle"
                     android:layout_width="48dp"
                     android:layout_height="48dp"
-                    android:contentDescription="播放/暂停"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:focusable="true"
+                    android:contentDescription="播放"
                     android:padding="12dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_play"
@@ -394,8 +396,10 @@
                     android:id="@+id/btnMiniNext"
                     android:layout_width="48dp"
                     android:layout_height="48dp"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:focusable="true"
                     android:contentDescription="下一首"
-                    android:padding="13dp"
+                    android:padding="12dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_next"
                     android:tint="?attr/gTextPri" />
@@ -411,8 +415,8 @@
             android:id="@+id/llTabs"
             android:layout_width="match_parent"
             android:layout_height="62dp"
-            android:layout_marginLeft="10dp"
-            android:layout_marginRight="10dp"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="10dp"
             android:layout_marginBottom="10dp"
             android:layout_marginTop="2dp"
             android:background="@drawable/bg_bar_glass"
@@ -429,21 +433,26 @@
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="1"
+                    android:contentDescription="搜索"
+                    android:focusable="true"
+                    android:background="?android:attr/selectableItemBackground"
                     android:gravity="center"
                     android:orientation="vertical">
 
                     <ImageView
                         android:id="@+id/tabIcon0"
-                        android:layout_width="21dp"
-                        android:layout_height="21dp"
-                        android:contentDescription="搜索" />
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:importantForAccessibility="no" />
 
                     <TextView
                         android:id="@+id/tabLabel0"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="1dp"
+                        android:layout_marginTop="3dp"
                         android:text="搜索"
+                        android:importantForAccessibility="no"
+                        android:includeFontPadding="false"
                         android:textSize="11.5sp" />
                 </LinearLayout>
 
@@ -452,21 +461,26 @@
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="1"
+                    android:contentDescription="收藏"
+                    android:focusable="true"
+                    android:background="?android:attr/selectableItemBackground"
                     android:gravity="center"
                     android:orientation="vertical">
 
                     <ImageView
                         android:id="@+id/tabIcon1"
-                        android:layout_width="21dp"
-                        android:layout_height="21dp"
-                        android:contentDescription="收藏" />
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:importantForAccessibility="no" />
 
                     <TextView
                         android:id="@+id/tabLabel1"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="1dp"
+                        android:layout_marginTop="3dp"
                         android:text="收藏"
+                        android:importantForAccessibility="no"
+                        android:includeFontPadding="false"
                         android:textSize="11.5sp" />
                 </LinearLayout>
 
@@ -475,21 +489,26 @@
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="1"
+                    android:contentDescription="历史"
+                    android:focusable="true"
+                    android:background="?android:attr/selectableItemBackground"
                     android:gravity="center"
                     android:orientation="vertical">
 
                     <ImageView
                         android:id="@+id/tabIcon2"
-                        android:layout_width="21dp"
-                        android:layout_height="21dp"
-                        android:contentDescription="历史" />
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:importantForAccessibility="no" />
 
                     <TextView
                         android:id="@+id/tabLabel2"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="1dp"
+                        android:layout_marginTop="3dp"
                         android:text="历史"
+                        android:importantForAccessibility="no"
+                        android:includeFontPadding="false"
                         android:textSize="11.5sp" />
                 </LinearLayout>
 
@@ -498,21 +517,26 @@
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="1"
+                    android:contentDescription="我的"
+                    android:focusable="true"
+                    android:background="?android:attr/selectableItemBackground"
                     android:gravity="center"
                     android:orientation="vertical">
 
                     <ImageView
                         android:id="@+id/tabIcon3"
-                        android:layout_width="21dp"
-                        android:layout_height="21dp"
-                        android:contentDescription="我的" />
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:importantForAccessibility="no" />
 
                     <TextView
                         android:id="@+id/tabLabel3"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="1dp"
+                        android:layout_marginTop="3dp"
                         android:text="我的"
+                        android:importantForAccessibility="no"
+                        android:includeFontPadding="false"
                         android:textSize="11.5sp" />
                 </LinearLayout>
             </LinearLayout>

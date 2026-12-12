@@ -16,8 +16,8 @@
 
         <ImageButton
             android:id="@+id/btnBackSearch"
-            android:layout_width="40dp"
-            android:layout_height="44dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:src="@drawable/ic_back"
             android:tint="?attr/gTextPri"
             android:background="?android:attr/selectableItemBackgroundBorderless"

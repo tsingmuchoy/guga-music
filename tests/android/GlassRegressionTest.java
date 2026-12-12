@@ -33,6 +33,8 @@ public final class GlassRegressionTest extends Instrumentation {
         try {
             onMainChecked(this::testCaptureAndLifecycle);
             onMainChecked(this::testVectorControls);
+            onMainChecked(this::testControlLayout);
+            captureLyricControls();
             onMainChecked(this::testSurfacesAndLegacyIds);
             testImportAndLyricsSafety();
             testSupplementKeepsManualLyric();
@@ -46,7 +48,7 @@ public final class GlassRegressionTest extends Instrumentation {
             // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
             //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
             for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
-            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, shader, import and lyric limits, romanization cache, playback lyrics, scrolling glass, queue edge and glass coverage, optical clarity and dispersion, theme picker, theme screenshots\n");
+            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, adaptive control layout, shader, import and lyric limits, romanization cache, playback lyrics, scrolling glass, queue edge and glass coverage, optical clarity and dispersion, theme picker, theme screenshots\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "FAIL: " + android.util.Log.getStackTraceString(error));
@@ -582,6 +584,9 @@ public final class GlassRegressionTest extends Instrumentation {
         android.content.SharedPreferences ui = getTargetContext().getSharedPreferences("ui", Context.MODE_PRIVATE);
         String previousTheme = ui.getString("theme_id", null);
         ThemeUtil.setTheme(getTargetContext(), "rainbow");
+        // Launch the final themed player once; otherwise onResume recreates the Activity
+        // under the live screenshot and the captured window may not own the fixture.
+        ThemeUtil.consumeDirty(getTargetContext());
         Intent intent = new Intent(getTargetContext(), PlayerActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Activity activity = startActivitySync(intent);
@@ -682,41 +687,54 @@ public final class GlassRegressionTest extends Instrumentation {
             sendTouch(handle, now, now, android.view.MotionEvent.ACTION_DOWN, 10, 4);
             sendTouch(handle, now, now + 60, android.view.MotionEvent.ACTION_UP, 10, 4);
         });
-        expectOnMain(() -> queue.isLensOn() && flow.isApplied() && list.getChildCount() > 3,
+        expectOnMain(() -> list.hasWindowFocus() && list.isShown() && queue.isLensOn()
+                        && flow.isApplied() && list.getChildCount() > 3,
                 "expanded queue did not enable glass and list-edge bend");
         Thread.sleep(320);
         int[] pos = new int[2], wh = new int[2];
-        runOnMainSync(() -> {
+        awaitQueueFrame(list, () -> {
             list.getLocationOnScreen(pos);
             wh[0] = list.getWidth(); wh[1] = list.getHeight();
             flow.setEnabled(false);
         });
-        Thread.sleep(260);
         Bitmap plain = getUiAutomation().takeScreenshot();
         Bitmap bent = null, moved = null;
         try {
-            runOnMainSync(() -> flow.setEnabled(true));
-            Thread.sleep(300);
+            awaitQueueFrame(list, () -> flow.setEnabled(true));
             bent = getUiAutomation().takeScreenshot();
             check(plain != null && bent != null, "queue glass frames missing");
+            saveGlassFrame(activity, "queue-glass-without-bend", plain);
+            saveGlassFrame(activity, "queue-glass-before-scroll", bent);
             float edge = colorDelta(plain, bent, pos[0] + wh[0] / 4, pos[1] + 1,
                     wh[0] / 2, Math.max(2, (int)(6 * density)));
             float center = colorDelta(plain, bent, pos[0] + wh[0] / 4, pos[1] + wh[1] / 2,
                     wh[0] / 2, Math.max(2, (int)(6 * density)));
             check(edge > 4f && center < 3f, "queue edge not localized: " + edge + " vs center " + center);
-            runOnMainSync(() -> list.scrollListBy((int)(23 * density)));
-            Thread.sleep(340);
+            awaitQueueFrame(list, () -> list.scrollListBy((int)(23 * density)));
             moved = getUiAutomation().takeScreenshot();
             check(moved != null && colorDelta(bent, moved, pos[0] + wh[0] / 4, pos[1] + 2,
                     wh[0] / 2, (int)(14 * density)) > 8f, "queue scrolling did not refresh refraction");
             check(flow.isApplied(), "queue lost its refraction while scrolling");
-            saveGlassFrame(activity, "queue-glass-before-scroll", bent);
             saveGlassFrame(activity, "queue-glass-after-scroll", moved);
         } finally {
             if (plain != null) plain.recycle();
             if (bent != null) bent.recycle();
             if (moved != null) moved.recycle();
         }
+    }
+
+    // The RenderNode effect is committed asynchronously. Keep the same visible window
+    // and wait for the actual next hardware frame before comparing its captured pixels.
+    private void awaitQueueFrame(View list, Runnable change) throws Exception {
+        java.util.concurrent.CountDownLatch committed = new java.util.concurrent.CountDownLatch(1);
+        onMainChecked(() -> {
+            check(list.hasWindowFocus() && list.isShown(), "queue fixture lost foreground window");
+            list.getViewTreeObserver().registerFrameCommitCallback(committed::countDown);
+            change.run();
+            list.invalidate();
+        });
+        check(committed.await(4, java.util.concurrent.TimeUnit.SECONDS), "queue hardware frame did not commit");
+        Thread.sleep(80);
     }
 
     private static float colorDelta(Bitmap a, Bitmap b, int x0, int y0, int width, int height) {
@@ -900,6 +918,119 @@ public final class GlassRegressionTest extends Instrumentation {
         android.view.MotionEvent event = android.view.MotionEvent.obtain(down, at, kind, x, y, 0);
         try { view.dispatchTouchEvent(event); }
         finally { event.recycle(); }
+    }
+
+    private void testControlLayout() {
+        android.content.res.Configuration cfg = new android.content.res.Configuration(
+                getTargetContext().getResources().getConfiguration());
+        cfg.fontScale = 1.30f;
+        Context ctx = new ContextThemeWrapper(getTargetContext().createConfigurationContext(cfg), R.style.ThemeGlass);
+        android.view.LayoutInflater inflater = android.view.LayoutInflater.from(ctx);
+        int[] rowIds = {R.id.btnMode, R.id.btnPrev, R.id.btnToggle, R.id.btnNext, R.id.btnQuality};
+        int[] tabs = {R.id.tabSearch, R.id.tabFav, R.id.tabHistory, R.id.tabMine};
+        int[] art = {R.id.tabIcon0, R.id.tabIcon1, R.id.tabIcon2, R.id.tabIcon3};
+        int lastDisc = 0;
+        for (int[] size : new int[][]{{320, 552}, {400, 840}}) {
+            View main = inflater.inflate(R.layout.activity_main, null);
+            layoutFixture(main, size[0], size[1]);
+            int y = main.findViewById(art[0]).getTop();
+            for (int n = 0; n < tabs.length; n++) {
+                checkTapSize(main.findViewById(tabs[n]), "navigation " + n);
+                View icon = main.findViewById(art[n]);
+                check(icon.getWidth() == dp(ctx, 24) && Math.abs(icon.getTop() - y) <= 1,
+                        "navigation icons not on the same visual row");
+            }
+            View miniPlay = main.findViewById(R.id.btnMiniToggle), miniNext = main.findViewById(R.id.btnMiniNext);
+            checkTapSize(miniPlay, "mini play"); checkTapSize(miniNext, "mini next");
+            check(miniPlay.getTop() == miniNext.getTop() && miniPlay.getRight() <= miniNext.getLeft(),
+                    "mini buttons should align without overlapping");
+            android.graphics.Rect hit = new android.graphics.Rect();
+            miniPlay.getHitRect(hit);
+            check(hit.contains(miniPlay.getLeft() + 2, miniPlay.getTop() + miniPlay.getHeight() / 2),
+                    "mini player padding is outside its click target");
+
+            View player = inflater.inflate(R.layout.activity_player, null);
+            player.setPadding(0, dp(ctx, 24), 0, 0);
+            ((android.widget.TextView)player.findViewById(R.id.tvTitle)).setText(
+                    "非常长的歌曲名称用来验证窄屏字体放大时的播放布局与按键尺寸");
+            ((android.widget.TextView)player.findViewById(R.id.tvAuthor)).setText("演唱者");
+            layoutFixture(player, size[0], size[1]);
+            View controls = player.findViewById(R.id.llPlaybackControls);
+            int sum = 0, end = 0;
+            for (int id : rowIds) {
+                View action = player.findViewById(id);
+                checkTapSize(action, "player action");
+                check(action.getLeft() >= end, "player actions overlap");
+                end = action.getRight();
+                sum += action.getWidth();
+            }
+            View toggle = player.findViewById(R.id.btnToggle);
+            check(Math.abs((toggle.getLeft() + toggle.getRight()) - controls.getWidth()) <= 2,
+                    "play button must be centered in the control bar");
+            check(controls.getBottom() + ((View)controls.getParent()).getTop()
+                            <= player.findViewById(R.id.llQueueSheet).getTop(), "player actions hidden under queue");
+            check(sum <= controls.getWidth(), "player actions exceed available row");
+            View disc = player.findViewById(R.id.ivCover);
+            check(disc.getWidth() == disc.getHeight() && disc.getHeight() > lastDisc
+                    && disc.getHeight() <= dp(ctx, 248), "cover should adapt without squeezing controls");
+            lastDisc = disc.getHeight();
+            checkTapSize(player.findViewById(R.id.btnAddList), "add to playlist");
+
+            View lyrics = inflater.inflate(R.layout.activity_lyrics, null);
+            int[] lyricIds = {R.id.btnManualLyrics, R.id.btnOffsetLyrics, R.id.btnFixLyrics};
+            for (int id : lyricIds) lyrics.findViewById(id).setVisibility(View.VISIBLE);
+            ((android.widget.TextView)lyrics.findViewById(R.id.btnOffsetLyrics)).setText("歌词偏移\n+6.8 s");
+            layoutFixture(lyrics, size[0], size[1]);
+            end = 0;
+            for (int id : lyricIds) {
+                View action = lyrics.findViewById(id);
+                checkTapSize(action, "lyric control");
+                check(action.getLeft() >= end, "lyric controls overlap");
+                end = action.getRight();
+            }
+            check(lyrics.findViewById(R.id.tvSongTitle).getWidth() >= dp(ctx, 230),
+                    "lyric tools still squeeze the song title");
+        }
+    }
+
+    private static int dp(Context c, int value) {
+        return Math.round(value * c.getResources().getDisplayMetrics().density);
+    }
+
+    private static void layoutFixture(View v, int widthDp, int heightDp) {
+        int width = dp(v.getContext(), widthDp), height = dp(v.getContext(), heightDp);
+        final int exact = View.MeasureSpec.EXACTLY;
+        v.measure(View.MeasureSpec.makeMeasureSpec(width, exact), View.MeasureSpec.makeMeasureSpec(height, exact));
+        v.layout(0, 0, width, height);
+    }
+
+    private void checkTapSize(View view, String label) {
+        int min = dp(view.getContext(), 48);
+        check(view.getWidth() >= min && view.getHeight() >= min,
+                label + " hit target too small: " + view.getWidth() + "x" + view.getHeight());
+    }
+
+    private void captureLyricControls() throws Exception {
+        Intent intent = new Intent(getTargetContext(), LyricsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Activity activity = startActivitySync(intent);
+        try {
+            onMainChecked(() -> {
+                ((android.widget.TextView)activity.findViewById(R.id.tvSongTitle)).setText("One Last Kiss · 歌词布局示例");
+                ((android.widget.TextView)activity.findViewById(R.id.tvSource)).setText("酷我歌词（手动）");
+                android.widget.TextView offset = activity.findViewById(R.id.btnOffsetLyrics);
+                IconUtil.inline(offset, "歌词偏移\n+6.8 s", R.drawable.ic_timer, 18, false);
+                for (int id : new int[]{R.id.btnManualLyrics, R.id.btnOffsetLyrics, R.id.btnFixLyrics})
+                    activity.findViewById(id).setVisibility(View.VISIBLE);
+            });
+            Thread.sleep(220);
+            Bitmap screenshot = getUiAutomation().takeScreenshot();
+            check(screenshot != null, "lyrics controls screenshot missing");
+            try { saveGlassFrame(getTargetContext(), "lyrics-controls", screenshot); }
+            finally { screenshot.recycle(); }
+        } finally {
+            runOnMainSync(activity::finish);
+            waitForIdleSync();
+        }
     }
 
     private void testVectorControls() {
