@@ -9,11 +9,18 @@ import android.view.View;
 final class GlassEdgeFlow {
     private static final String CURVE =
             "uniform shader inputTex;\n" +
-            "uniform float height; uniform float bevel; uniform float shift;\n" +
+            "uniform float height; uniform float bevel;\n" +
+            GlassOptics.TRANSMISSION +
             "half4 main(float2 p) {\n" +
-            "  float top = 1.0 - smoothstep(0.0, bevel, p.y);\n" +
-            "  float bottom = 1.0 - smoothstep(0.0, bevel, height - p.y);\n" +
-            "  return inputTex.eval(float2(p.x, clamp(p.y + shift * (top - bottom), 0.5, height - 0.5)));\n" +
+            "  float inset = min(p.y, height - p.y);\n" +
+            "  if (inset >= bevel) return inputTex.eval(p);\n" +
+            "  float rim = 1.0 - smoothstep(0.0, bevel, inset);\n" +
+            "  float3 y = p.y + (p.y < height * 0.5 ? 1.0 : -1.0) * lensTravel(1.12 * rim, bevel * 0.97);\n" +
+            "  y = clamp(y, 0.5, height - 0.5);\n" +
+            "  half4 r = inputTex.eval(float2(p.x, y.r));\n" +
+            "  half4 g = inputTex.eval(float2(p.x, y.g));\n" +
+            "  half4 b = inputTex.eval(float2(p.x, y.b));\n" +
+            "  return half4(r.r, g.g, b.b, max(r.a, max(g.a, b.a)));\n" +
             "}\n";
 
     private final View list;
@@ -50,7 +57,6 @@ final class GlassEdgeFlow {
             float bevel = Math.min(13f * d, h * 0.15f);
             shader.setFloatUniform("height", (float) h);
             shader.setFloatUniform("bevel", bevel);
-            shader.setFloatUniform("shift", Math.min(4.0f * d, bevel * 0.50f));
             list.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "inputTex"));
             height = h;
         } catch (RuntimeException ignored) {

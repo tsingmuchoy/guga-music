@@ -15,6 +15,30 @@ import android.view.ViewGroup;
  * 切主题时 Activity 重建，旧引擎随 onDetachedFromWindow 释放。
  */
 public class GlassTheme {
+    static final int DEFAULT_CLARITY = 70;
+    private static final String CLARITY_KEY = "glass_clarity";
+    // UI thread only; avoid preference lookups from every moving glass surface.
+    private static int clarity = -1;
+
+    static int clarity(Context context) {
+        if (clarity < 0) {
+            clarity = clamp(context.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                    .getInt(CLARITY_KEY, DEFAULT_CLARITY));
+        }
+        return clarity;
+    }
+
+    static void previewClarity(int amount) {
+        clarity = clamp(amount);
+    }
+
+    static void saveClarity(Context context) {
+        if (clarity >= 0) context.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .edit().putInt(CLARITY_KEY, clarity).apply();
+    }
+
+    private static int clamp(int amount) { return Math.max(0, Math.min(100, amount)); }
+
 
     /** 透镜是否应启用（材质 + 系统版本双门控） */
     public static boolean isLensActive(Context ctx) {

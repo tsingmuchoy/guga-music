@@ -449,10 +449,17 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         super.onBackPressed();
     }
 
+    private int previousGlassClarity = -1;
+
     @Override
     protected void onResume() {
         super.onResume();
         if (ThemeUtil.consumeDirty(this)) { recreate(); return; }
+        int clarity = GlassTheme.clarity(this);
+        if (previousGlassClarity != clarity) {
+            previousGlassClarity = clarity;
+            GlassTheme.invalidateGlass(GlassTheme.activityBackdrop(this));
+        }
         UpdateChecker.checkPendingInstall(this);
         PlayerService s = PlayerService.get();
         if (s != null) {

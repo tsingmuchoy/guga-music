@@ -41,11 +41,12 @@ public final class GlassRegressionTest extends Instrumentation {
             testPlaybackGlass();
             if (Build.VERSION.SDK_INT >= 33) testScrollingGlass();
             testAddedGlassSurfaces();
+            testOpticalClarity();
             testThemePicker();
             // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
             //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
             for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
-            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, shader, import and lyric limits, romanization cache, playback lyrics, scrolling glass, queue edge and glass coverage, theme picker, theme screenshots\n");
+            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, shader, import and lyric limits, romanization cache, playback lyrics, scrolling glass, queue edge and glass coverage, optical clarity and dispersion, theme picker, theme screenshots\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "FAIL: " + android.util.Log.getStackTraceString(error));
@@ -337,6 +338,98 @@ public final class GlassRegressionTest extends Instrumentation {
                     "poor contrast on selected chip for " + def.id);
         }
         preferences.edit().putString("theme_id", "sky").apply();
+    }
+
+    private void testOpticalClarity() throws Exception {
+        Context ctx = getTargetContext();
+        android.content.SharedPreferences prefs = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE);
+        String oldTheme = prefs.getString("theme_id", null);
+        int oldClarity = GlassTheme.clarity(ctx);
+        ThemeUtil.setTheme(ctx, "glass");
+        ThemeUtil.consumeDirty(ctx);
+        Intent intent = new Intent(ctx, ThemeSettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Activity a = startActivitySync(intent);
+        Bitmap clear = null, matte = null;
+        try {
+            View panel = a.findViewById(R.id.llGlassClarity);
+            onMainChecked(() -> check((panel.getVisibility() == View.VISIBLE) == (Build.VERSION.SDK_INT >= 33),
+                    "clarity UI does not match optical capability"));
+            if (Build.VERSION.SDK_INT < 33) {
+                onMainChecked(() -> check(a.findViewById(R.id.tvGlassLegacy).getVisibility() == View.VISIBLE,
+                        "older Android should disclose the fallback"));
+                return;
+            }
+            android.widget.SeekBar slider = a.findViewById(R.id.seekGlassClarity);
+            ViewGroup chart = a.findViewById(R.id.glassClarityPreview);
+            View lens = chart.getChildAt(1);
+            expectOnMain(() -> lens.getWidth() > 0 && ((GlassLensHost)lens).isLensOn(),
+                    "preview did not enable optical renderer");
+            float density = ctx.getResources().getDisplayMetrics().density;
+            int[] bounds = new int[4];
+            onMainChecked(() -> {
+                int[] xy = new int[2];
+                lens.getLocationOnScreen(xy);
+                bounds[0] = xy[0]; bounds[1] = xy[1]; bounds[2] = lens.getWidth(); bounds[3] = lens.getHeight();
+                setSliderForTest(slider, 20);
+                check(GlassTheme.clarity(ctx) == 100, "slider did not update live clarity");
+            });
+            expectOnMain(() -> prefs.getInt("glass_clarity", -1) == 100, "clarity was not persisted");
+            Thread.sleep(150);
+            clear = getUiAutomation().takeScreenshot();
+            onMainChecked(() -> {
+                setSliderForTest(slider, 0);
+                check(GlassTheme.clarity(ctx) == 0, "slider did not reach matte");
+            });
+            expectOnMain(() -> prefs.getInt("glass_clarity", -1) == 0, "matte value was not persisted");
+            Thread.sleep(150);
+            matte = getUiAutomation().takeScreenshot();
+            check(clear != null && matte != null, "optical preview screenshots missing");
+            int left = bounds[0] + bounds[2] / 8, right = bounds[0] + bounds[2] * 3 / 8;
+            int mid = bounds[1] + bounds[3] / 2;
+            float crisp = stripeDetail(clear, left, right, mid);
+            float diff = stripeDetail(matte, left, right, mid);
+            check(crisp > 4f && crisp > diff * 1.5f, "clarity did not sharpen real detail: " + crisp + " vs " + diff);
+            // Input chart is achromatic; on a straight edge, tint and reflection are locally smooth.
+            // Varying red-versus-blue at the fine line crossings indicates split transmission.
+            float peak = 0f;
+            for (int y = bounds[1] + (int)(2 * density); y < bounds[1] + (int)(10 * density); y++) {
+                for (int x = left; x < right - 1; x++) {
+                    int by = clear.getPixel(x, y), next = clear.getPixel(x + 1, y);
+                    peak = Math.max(peak, Math.abs((Color.red(by) - Color.blue(by))
+                            - (Color.red(next) - Color.blue(next))));
+                }
+            }
+            check(peak >= 5f, "edge has no localized spectral split: " + peak);
+            saveGlassFrame(ctx, "optics-clear", clear);
+            saveGlassFrame(ctx, "optics-matte", matte);
+        } finally {
+            if (clear != null) clear.recycle();
+            if (matte != null) matte.recycle();
+            onMainChecked(() -> {
+                GlassTheme.previewClarity(oldClarity);
+                GlassTheme.saveClarity(ctx);
+                android.content.SharedPreferences.Editor edit = prefs.edit();
+                if (oldTheme == null) edit.remove("theme_id"); else edit.putString("theme_id", oldTheme);
+                edit.apply();
+                a.finish();
+            });
+            waitForIdleSync();
+        }
+    }
+
+    private static void setSliderForTest(android.widget.SeekBar slider, int progress) {
+        Bundle args = new Bundle();
+        args.putFloat(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, progress);
+        slider.performAccessibilityAction(
+                android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.getId(), args);
+    }
+
+    private static float stripeDetail(Bitmap bitmap, int left, int right, int y) {
+        int total = 0;
+        for (int x = left; x < right - 1; x++) {
+            total += Math.abs(Color.green(bitmap.getPixel(x + 1, y)) - Color.green(bitmap.getPixel(x, y)));
+        }
+        return (float)total / (right - left - 1);
     }
 
     private void testThemePicker() throws Exception {
