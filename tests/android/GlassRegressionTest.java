@@ -603,6 +603,13 @@ public final class GlassRegressionTest extends Instrumentation {
                         "static glass still has a white strip");
                 check(controls.isLensOn() == live && queue.isLensOn() == live,
                         "unexpected player material");
+                android.widget.TextView mode = activity.findViewById(R.id.btnMode);
+                check(mode.getText() instanceof android.text.Spanned
+                                && mode.getCompoundDrawablesRelative()[1] == null,
+                        "mode icon and label must be inline, not split across heights");
+                android.widget.ImageView play = activity.findViewById(R.id.btnToggle);
+                check(play.getDrawable().getIntrinsicWidth() == dp(activity, 38),
+                        "main play size should exceed the adjacent transport glyphs");
                 // 高对比彩色背景，不联网；方便人工核对亮暗过渡。
                 android.widget.ImageView backdrop = activity.findViewById(R.id.ivBackdrop);
                 View root = GlassTheme.activityBackdrop(activity);
@@ -967,6 +974,17 @@ public final class GlassRegressionTest extends Instrumentation {
             View toggle = player.findViewById(R.id.btnToggle);
             check(Math.abs((toggle.getLeft() + toggle.getRight()) - controls.getWidth()) <= 2,
                     "play button must be centered in the control bar");
+            View prev = player.findViewById(R.id.btnPrev), next = player.findViewById(R.id.btnNext);
+            View mode = player.findViewById(R.id.btnMode), quality = player.findViewById(R.id.btnQuality);
+            check(prev.getWidth() == dp(ctx, 48) && next.getWidth() == prev.getWidth()
+                            && toggle.getWidth() == dp(ctx, 60)
+                            && Math.abs(mode.getWidth() - quality.getWidth()) <= 1,
+                    "transport cluster or its side gutters lost symmetry");
+            for (int id : rowIds) {
+                View action = player.findViewById(id);
+                check(action.getTop() == toggle.getTop() && action.getBottom() == toggle.getBottom(),
+                        "player buttons are not on one row");
+            }
             check(controls.getBottom() + ((View)controls.getParent()).getTop()
                             <= player.findViewById(R.id.llQueueSheet).getTop(), "player actions hidden under queue");
             check(sum <= controls.getWidth(), "player actions exceed available row");
