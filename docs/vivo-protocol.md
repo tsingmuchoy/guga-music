@@ -71,7 +71,7 @@
 - **根节点 id 只有三个且固定**：`vivomusicmix_current_list`（正在播放）、
   `vivomusicmix_favorite_list`（收藏）、`vivomusicmix_local_list`（本地）。小部件直接
   `subscribe(parentId, options)`，options 带 `vivomusicmix_key_media_page`（页码，0 起）。
-- **条目字段**：mediaId = `<列表id>:<序号>`，title = 曲名，subtitle = 歌手；最后一条的
+- **条目字段**：当前队列的 mediaId = `<列表id>:<序号>~<BVID>`，title = 曲名，subtitle = 歌手；最后一条的
   description extras 带 `vivomusicmix_key_has_more`(boolean) / `vivomusicmix_key_media_page`(int)。
   17.0.10.2 的 `c0$c.b()` 取的是 `MediaDescriptionCompat.q()`（title）与 `p()`（subtitle）——
   已核对 support 库字段映射（`q()=f517b=title`，`p()=f518c=subtitle`），项目的 `setTitle`/`setSubtitle` 正确。
@@ -80,7 +80,7 @@
   当前项目只在「正在播放」返回真实条目，收藏/本地返回空列表（数据层隐藏内容，但保留 Tab 图标避免置灰）。
 - **点播**：`playFromMediaId(mediaId, extras)`（对应平台 `MediaSession.Callback.onPlayFromMediaId`），
   extras 里 `vivomusicmix_key_list` 指明来源列表；`VivoMusicBrowserService.playMediaId()`
-  用 mediaId 前缀 + 序号定位，并与 `key_list` 交叉校验。
+  在当前队列内核对列表、序号和 BVID。换队列后仍显示旧列表时拒绝过期点播；在小部件下拉刷新后点播。
 - **循环模式**：小部件 `c0.N()` 点一下按 `1→2→3→1` 切换，经
   `sendCustomAction("vivomusicmix.media.action.PLAY_MODE", bundle)` 下发，
   bundle 以 **int** 放 `vivomusicmix.media.metadata.LOOP_MODE`（1 顺序 / 2 单曲 / 3 随机）。
@@ -92,7 +92,7 @@
 - **能力位** `vivomusicmix.media.metadata.support_event`：取值见第 4 节。本项目取 **2463**，
   保住循环按钮 / 歌词行 / 当前列表图标，清掉喜欢（64）与收藏/下载 Tab 位（512/1024）。
 - **当前曲目 mediaId**：`publishMetadata` 写 `MediaMetadata.METADATA_KEY_MEDIA_ID =
-  vivomusicmix_current_list:<序号>`，与列表项 mediaId 同口径——小部件靠它对比
+  vivomusicmix_current_list:<序号>~<BVID>`，与列表项 mediaId 同口径——小部件靠它对比
   `song.getMusicId()` 与当前曲目，决定列表高亮与歌词归属。
 - **错误回执**：平台 `MediaBrowserService.Result` 无 `sendError`，改用会话事件
   `vivomusicmix.session.event.error`，bundle 带 `key_action` + `error_code`（505=未登录，201=其它）；

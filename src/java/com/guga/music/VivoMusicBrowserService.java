@@ -382,7 +382,7 @@ public class VivoMusicBrowserService extends MediaBrowserService {
     }
 
     /**
-     * 切一页并生成条目。mediaId 形如 {@code vivomusicmix_current_list:12}（列表 id + 序号），
+     * 切一页并生成条目。mediaId 形如 {@code vivomusicmix_current_list:12~BV…}（列表 id + 序号），
      * 点播时按它回查同一份列表；小部件回传的 {@code vivomusicmix_key_list} 也是这个列表 id。
      * 最后一条的 extras 带上分页信息，小部件据此判断还有没有下一页。
      */
@@ -409,7 +409,7 @@ public class VivoMusicBrowserService extends MediaBrowserService {
                 // 语义是“下一页页码”而不是当前页；UI 自己用 mCurrentPage 自增，但协议上回 page+1 才自洽。
                 extras.putInt(KEY_PAGE, page + 1);
             }
-            out.add(item(listId + ":" + i, t, extras));
+            out.add(item(LIST_CURRENT.equals(listId) ? currentMediaId(i, t) : listId + ":" + i, t, extras));
         }
         return out;
     }
@@ -431,7 +431,7 @@ public class VivoMusicBrowserService extends MediaBrowserService {
 
     /**
      * 供 PlayerService 的 onPlayFromMediaId 调用：小部件点了某个条目。
-     * mediaId 形如 {@code vivomusicmix_current_list:12}（真机逆向确认前缀就是完整列表 id）；
+     * mediaId 形如 {@code vivomusicmix_current_list:12~BV…}（真机逆向确认前缀就是完整列表 id）；
      * 列表 id 以 mediaId 前缀为准，extras 里的 {@code vivomusicmix_key_list} 作为交叉校验。
      */
     public static void playMediaId(Context ctx, String mediaId, String listId) {
@@ -439,30 +439,33 @@ public class VivoMusicBrowserService extends MediaBrowserService {
         int c = mediaId.lastIndexOf(':');
         if (c < 0) return;
         String kind = mediaId.substring(0, c);
-        int idx;
-        try {
-            idx = Integer.parseInt(mediaId.substring(c + 1));
-        } catch (Exception e) {
-            return;
-        }
-        if (listId != null && !listId.isEmpty() && !listId.equals(kind)) return; // 列表对不上，丢弃
+        if (listId != null && !listId.isEmpty() && !listId.equals(kind)) return;
+        // “正在播放”是唯一公开列表；一个裸位置不能识别旧列表里的歌曲。
+        if (!LIST_CURRENT.equals(kind)) return;
         PlayerService ps = PlayerService.get();
         if (ps == null) {
-            try {
-                PlayerService.ensureStarted(ctx);
-            } catch (Exception ignored) {
-            }
+            try { PlayerService.ensureStarted(ctx); } catch (Exception ignored) {}
             return;
         }
-        if (LIST_CURRENT.equals(kind)) {
-            ps.playAt(idx);
-        } else if (LIST_LOCAL.equals(kind)) {
-            List<Track> l = localSnapshot;
-            if (idx >= 0 && idx < l.size()) ps.playQueue(new ArrayList<>(l), idx);
-        } else if (LIST_FAVORITE.equals(kind)) {
-            List<Track> l = favSnapshot;
-            if (idx >= 0 && idx < l.size()) ps.playQueue(new ArrayList<>(l), idx);
-        }
+        ps.playFromVivo(mediaId);
+    }
+
+    static String currentMediaId(int index, Track track) {
+        if (track == null || track.bvid == null || track.bvid.isEmpty()) return "";
+        // Apollo 的公开队列以 BVID 标识曲目；cid 可能在播放时异步补齐，不能用于此 ID。
+        return LIST_CURRENT + ":" + index + "~" + track.bvid;
+    }
+
+    static int resolveCurrentMediaId(String id, List<Track> queue) {
+        if (id == null || !id.startsWith(LIST_CURRENT + ":")) return -1;
+        int start = LIST_CURRENT.length() + 1;
+        int sep = id.indexOf('~', start);
+        if (sep <= start) return -1;  // 拒绝旧客户端缓存的裸序号
+        try {
+            int position = Integer.parseInt(id.substring(start, sep));
+            return position >= 0 && position < queue.size()
+                    && id.equals(currentMediaId(position, queue.get(position))) ? position : -1;
+        } catch (NumberFormatException e) { return -1; }
     }
 
     /**

@@ -26,6 +26,20 @@ public final class GlassRegressionTest extends Instrumentation {
         if (!condition) throw new AssertionError(message);
     }
 
+    private void testVivoQueueIdentity() {
+        Track a = new Track("BVfixtureA", "A", "", "", 0);
+        Track b = new Track("BVfixtureB", "B", "", "", 0);
+        String old = VivoMusicBrowserService.currentMediaId(0, a);
+        check(VivoMusicBrowserService.resolveCurrentMediaId(old, java.util.Arrays.asList(a, b)) == 0, "visible row selects A");
+        check(VivoMusicBrowserService.resolveCurrentMediaId(old, java.util.Arrays.asList(b, a)) == -1, "replaced/reordered queue rejects stale row");
+        String refreshed = VivoMusicBrowserService.currentMediaId(0, b);
+        check(VivoMusicBrowserService.resolveCurrentMediaId(refreshed, java.util.Arrays.asList(b, a)) == 0, "refreshed row selects B");
+        check(VivoMusicBrowserService.resolveCurrentMediaId(VivoMusicBrowserService.LIST_CURRENT + ":0",
+                java.util.Arrays.asList(b, a)) == -1, "legacy cached bare index cannot select another song");
+        a.cid = 42;
+        check(old.equals(VivoMusicBrowserService.currentMediaId(0, a)), "CID resolution keeps metadata ID stable");
+    }
+
     @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
 
     @Override public void onStart() {
@@ -40,6 +54,7 @@ public final class GlassRegressionTest extends Instrumentation {
             testSupplementKeepsManualLyric();
             testPlaybackLyrics();
             onMainChecked(this::testVivoLyricsExtras);
+            testVivoQueueIdentity();
             testPlaybackGlass();
             if (Build.VERSION.SDK_INT >= 33) testScrollingGlass();
             testAddedGlassSurfaces();
@@ -48,7 +63,7 @@ public final class GlassRegressionTest extends Instrumentation {
             // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
             //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
             for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
-            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, adaptive control layout, shader, import and lyric limits, romanization cache, playback lyrics, scrolling glass, queue edge and glass coverage, optical clarity and dispersion, theme picker, theme screenshots\n");
+            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, adaptive control layout, shader, import and lyric limits, romanization cache, playback lyrics, Vivo queue identity, scrolling glass, queue edge and glass coverage, optical clarity and dispersion, theme picker, theme screenshots\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "FAIL: " + android.util.Log.getStackTraceString(error));

@@ -659,6 +659,18 @@ public class PlayerService extends Service {
         startTrack();
     }
 
+    void playFromVivo(String mediaId) {
+        synchronized (queue) {
+            int target = VivoMusicBrowserService.resolveCurrentMediaId(mediaId, queue);
+            if (target < 0) {
+                sendVivoError("vivomusicmix.media.action.GET_LIST", 201);
+                return;
+            }
+            index = target;
+        }
+        startTrack();
+    }
+
     public void toggle() {
         if (current() == null) {
             // 服务可能被系统杀掉重建过：先尝试从存档恢复队列
@@ -1622,7 +1634,7 @@ public class PlayerService extends Service {
                     seekTo((int) Math.min(Integer.MAX_VALUE, Math.max(0L, pos)));
                 }
                 @Override public void onStop() { if (playing) toggle(); }
-                // 原子随身听在它的浏览列表里点歌：mediaId 形如 vivomusicmix_current_list:12，
+                // 原子随身听在它的浏览列表里点歌：mediaId 形如 vivomusicmix_current_list:12~BV…，
                 // extras 里 vivomusicmix_key_list 也是这个列表 id（真机逆向确认）。
                 @Override public void onPlayFromMediaId(String mediaId, Bundle extras) {
                     try {
@@ -1676,10 +1688,10 @@ public class PlayerService extends Service {
                         // 原子随身听列表高亮：小部件把列表项的 MediaItem.mediaId 当作 song.musicId
                         // （c0: song.setMusicId(mediaItem.mediaId)），再与"当前播放 musicId"比对——
                         // 后者取自 metadata 的 MEDIA_ID（c3.f9183d）。本项目列表 mediaId 形如
-                        // vivomusicmix_current_list:N，故这里必须填同口径的值，否则当前曲目在
+                        // vivomusicmix_current_list:N~BVID，故这里必须填同口径的值，否则当前曲目在
                         // 播放列表里永远不高亮。
                         .putString(MediaMetadata.METADATA_KEY_MEDIA_ID,
-                                VivoMusicBrowserService.LIST_CURRENT + ":" + Math.max(0, index))
+                                VivoMusicBrowserService.currentMediaId(index, t))
                         .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
                         .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, artist)
                         .putString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION, artist)
@@ -1828,7 +1840,7 @@ public class PlayerService extends Service {
             b.putString(VIVO_KEY_LRC_CURRENT, validIdx ? lines.get(vivoLrcIdx).text : "");
             b.putInt(VIVO_KEY_LRC_INDEX, validIdx ? vivoLrcIdx : -1);
             // 与 metadata 的 MEDIA_ID 同口径：面板靠它确认"这份歌词属于当前这首歌"
-            b.putString(VIVO_KEY_LRC_ID, VivoMusicBrowserService.LIST_CURRENT + ":" + Math.max(0, index));
+            b.putString(VIVO_KEY_LRC_ID, VivoMusicBrowserService.currentMediaId(index, current()));
             // 帧序号必须每次变：框架只在 Bundle 内容有差异时才回调 onExtrasChanged
             b.putLong(VIVO_KEY_LRC_SEQ, ++vivoLrcSeq);
             session.setExtras(b);
