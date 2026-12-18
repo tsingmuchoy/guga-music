@@ -86,6 +86,12 @@ public final class SafeUrl {
             if ((b0 & 0xe0) != 0x20) return true;             // 只接收 IPv6 global unicast
             if ((b0 & 0xfe) == 0xfc) return true;               // fc00::/7 ULA
             if (b0 == 0xfe && (b1 & 0xc0) == 0x80) return true; // fe80::/10
+            // 2001:db8::/32 文档保留、2001::/32 Teredo、2002::/16 6to4、
+            // 64:ff9b::/96 NAT64：可能内嵌 IPv4 或不可路由，统一拒绝
+            if (b0 == 0x20 && b1 == 0x01 && (ip[2] & 0xff) == 0x0d && (ip[3] & 0xff) == 0xb8) return true;
+            if (b0 == 0x20 && b1 == 0x01 && (ip[2] & 0xff) == 0x00 && (ip[3] & 0xff) == 0x00) return true;
+            if (b0 == 0x20 && b1 == 0x02) return true;
+            if (b0 == 0x00 && b1 == 0x64 && (ip[2] & 0xff) == 0xff && (ip[3] & 0xff) == 0x9b) return true;
             return false;
         }
         return true;   // 未知地址族一律拒绝
@@ -99,6 +105,10 @@ public final class SafeUrl {
         if (a == 100 && b >= 64 && b <= 127) return true;                     // 100.64/10 CGNAT
         if (a == 192 && b == 0 && c == 0) return true;                        // 192.0.0.0/24
         if (a == 198 && (b == 18 || b == 19)) return true;                    // 198.18/15
+        if (a == 192 && b == 0 && c == 2) return true;                        // 192.0.2/24 文档保留
+        if (a == 198 && b == 51 && c == 100) return true;                     // 198.51.100/24 文档保留
+        if (a == 203 && b == 0 && c == 113) return true;                      // 203.0.113/24 文档保留
+        if (a == 192 && b == 88 && c == 99) return true;                      // 192.88.99/24 6to4 中继任播
         if (a >= 224) return true;                                            // 224/4 组播+保留
         return false;
     }
@@ -128,15 +138,21 @@ public final class SafeUrl {
         if (loc == null || loc.isEmpty()) return null;
         URL next;
         try {
-            next = new URL(new URL(current), loc);
+            next = new URL(new URL(current.trim()), loc);
         } catch (Exception e) {
             return null;
         }
         String scheme = next.getProtocol() == null ? "" : next.getProtocol().toLowerCase(Locale.ROOT);
         if (!"http".equals(scheme) && !"https".equals(scheme)) return null;
         URL target = playlistTarget(next);
-        String provider = playlistProvider(playlistTarget(new URL(current)).getHost());
-        if (!provider.equals(playlistProvider(target.getHost()))) {
+        URL base;
+        try {
+            base = playlistTarget(new URL(current.trim()));
+        } catch (Exception e) {
+            throw new IllegalArgumentException("歌单链接不受支持");
+        }
+        String provider = playlistProvider(base.getHost().toLowerCase(Locale.ROOT));
+        if (provider == null || !provider.equals(playlistProvider(target.getHost()))) {
             throw new IllegalArgumentException("歌单链接跳转到了其他平台");
         }
         return target.toString();
@@ -144,7 +160,8 @@ public final class SafeUrl {
 
     /** 安全版 resolveFinalUrl：任何失败都返回当前 URL，保持调用方原有容错语义。 */
     public static String resolveFinal(String raw, int maxRedirects, int timeout, String ua) {
-        String cur = raw;
+        if (raw == null) return "";
+        String cur = raw.trim();
         for (int i = 0; i <= maxRedirects; i++) {
             HttpURLConnection c = null;
             try {
@@ -172,8 +189,8 @@ public final class SafeUrl {
      */
     public static String get(String raw, String referer, String ua,
                              int connectTimeout, int readTimeout, int maxRedirects) throws Exception {
-        if (raw == null || raw.isEmpty()) throw new IllegalArgumentException("empty URL");
-        String cur = raw;
+        if (raw == null || raw.trim().isEmpty()) throw new IllegalArgumentException("empty URL");
+        String cur = raw.trim();
         for (int i = 0; i <= maxRedirects; i++) {
             HttpURLConnection c = open(cur, connectTimeout, readTimeout, ua, referer);
             InputStream in = null;

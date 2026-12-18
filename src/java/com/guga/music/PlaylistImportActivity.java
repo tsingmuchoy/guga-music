@@ -109,7 +109,9 @@ toast("已填入剪贴板里的歌单链接，点「开始导入」即可");
 }
 }
 } catch (Exception ignored) {}
-handleIntent(getIntent());
+// 旋转屏幕/配置变更重建时不要再次消费同一份 ACTION_SEND intent，
+// 否则会重复调用 startImport()，把正在跑/已完成的导入任务重新启动一遍
+if (saved == null) handleIntent(getIntent());
 etLink.addTextChangedListener(new TextWatcher() {
 @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
 @Override public void afterTextChanged(Editable s) {}
@@ -204,19 +206,49 @@ Matcher m = Pattern.compile("(https?://[^\\s，。；、）】]+)").matcher(raw 
 return m.find() ? m.group(1) : null;
 }
 
+private volatile boolean resolving;
+
 private void startImport() {
-if (working) return;
-String raw = etLink.getText().toString().trim();
+if (working || resolving) return;
+final String raw = etLink.getText().toString().trim();
 if (raw.isEmpty()) { toast("先粘贴歌单链接"); return; }
-PlaylistImport.Detected det = PlaylistImport.detect(raw);
+final PlaylistImport.Detected det = PlaylistImport.detect(raw);
 if (det == null || det.platform == null || ("kugou".equals(det.platform) && det.id == null)) {
-String u = extractUrl(raw);
+final String u = extractUrl(raw);
 if (u != null) {
+// 短链解析是网络请求（最多 5 跳、每跳有超时），放后台线程做，避免卡主线程/ANR
+resolving = true;
+llResult.setVisibility(View.GONE);
+llFail.setVisibility(View.GONE);
+llProgress.setVisibility(View.VISIBLE);
+btnStart.setEnabled(false);
+IconUtil.inline(btnStart, "解析链接中…", R.drawable.ic_import, 18, false);
+pbImport.setIndeterminate(true);
+tvStage.setText("正在解析链接…");
+new Thread(() -> {
+PlaylistImport.Detected d2 = null;
+try {
 String fin = PlaylistImport.resolveFinalUrl(u);
-PlaylistImport.Detected d2 = PlaylistImport.detect(fin);
-if (d2 != null && d2.platform != null) det = d2;
+d2 = PlaylistImport.detect(fin);
+} catch (Exception ignored) {}
+final PlaylistImport.Detected useDet = (d2 != null && d2.platform != null) ? d2 : det;
+runOnUiThread(() -> {
+resolving = false;
+if (isFinishing() || isDestroyed()) return;
+llProgress.setVisibility(View.GONE);
+btnStart.setEnabled(true);
+IconUtil.inline(btnStart, "开始导入", R.drawable.ic_import, 18, false);
+proceedStartImport(raw, useDet);
+});
+}, "playlist-resolve").start();
+return;
 }
 }
+proceedStartImport(raw, det);
+}
+
+private void proceedStartImport(String raw, PlaylistImport.Detected det) {
+if (working) return;
 String platform = manualPick || selectedPlatform != null ? selectedPlatform
 : (det == null ? null : det.platform);
 if (platform == null && det != null) platform = det.platform;
@@ -261,7 +293,16 @@ IconUtil.inline(btnStart, "导入中…", R.drawable.ic_import, 18, false);
 pbImport.setIndeterminate(true);
 tvStage.setText(bruteDigits != null ? "不知道是哪个平台的ID，正在挨个平台试…"
 : "正在解析" + PlaylistImport.platformName(platform) + "歌单…");
+try {
 ImportService.startJob(this, use, bruteDigits);
+} catch (Exception e) {
+working = false;
+llProgress.setVisibility(View.GONE);
+btnStart.setEnabled(true);
+IconUtil.inline(btnStart, "开始导入", R.drawable.ic_import, 18, false);
+showFail("😢 无法启动后台导入服务，请稍后再试");
+return;
+}
 ImportService.listener = jobListener;
 toast("已在后台开始导入，可以放心离开这个页面，导完会通知你");
 }
@@ -332,6 +373,8 @@ ImportService.listener = jobListener;
 if (ImportService.isRunning()) attachJob();
 else if (ImportService.state == ImportService.ST_DONE && ImportService.parsed != null
 && parsed != ImportService.parsed) handleJobFinish();
+else if (working && ImportService.state == ImportService.ST_FAILED) postFail(ImportService.errorText);
+else if (working && ImportService.state == ImportService.ST_CANCELLED) postReset("已取消");
 }
 
 @Override protected void onPause() {
@@ -416,14 +459,30 @@ if (matchedTracks.isEmpty()) toast("一首也没匹配上，换个歌单或检�
 }
 
 private void savePlaylist() {
-String name = etName.getText().toString().trim();
-if (name.isEmpty()) name = parsed == null ? "导入的歌单" : parsed.title;
-LocalDb db = new LocalDb(this);
-long pid = db.createPlaylist(name);
+final String rawName = etName.getText().toString().trim();
+final String name = rawName.isEmpty() ? (parsed == null || parsed.title == null ? "导入的歌单" : parsed.title) : rawName;
+final List<Track> tracks = new ArrayList<>(matchedTracks);
+if (tracks.isEmpty()) { toast("没有可保存的歌曲"); return; }
+btnSave.setEnabled(false);   // 防连点重复建歌单
+// 最多 500 首逐条查重+插入，放后台线程避免主线程卡顿
+new Thread(() -> {
+long pid = -1;
 int ok = 0;
-for (Track t : matchedTracks) if (db.addTrack(pid, t)) ok++;
-toast("已保存「" + name + "」（" + ok + " 首），去收藏页·本地歌单看");
+try {
+LocalDb db = new LocalDb(getApplicationContext());
+pid = db.createPlaylist(name);
+if (pid > 0) for (Track t : tracks) if (db.addTrack(pid, t)) ok++;
+} catch (Exception ignored) {}
+final long fpid = pid;
+final int fok = ok;
+runOnUiThread(() -> {
+if (isFinishing() || isDestroyed()) return;
+btnSave.setEnabled(true);
+if (fpid <= 0) { toast("保存歌单失败，请重试"); return; }
+toast("已保存「" + name + "」（" + fok + " 首），去收藏页·本地歌单看");
 finish();
+});
+}, "playlist-save").start();
 }
 
 @Override protected void onDestroy() {

@@ -51,13 +51,26 @@ public class StreamCache {
         File f = finalFile(c, key);
         if (p.exists()) {
             if (f.exists()) f.delete();
-            p.renameTo(f);
+            if (!p.renameTo(f)) {
+                // 个别文件系统 rename 失败：退化为流拷贝，避免刚下完的缓存直接丢
+                try (java.io.InputStream in = new java.io.FileInputStream(p);
+                     java.io.OutputStream out = new java.io.FileOutputStream(f)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                    out.flush();
+                    p.delete();
+                } catch (Exception ignored) {}
+            }
         }
         trim(c);
     }
 
     public static long capBytes(Context c) {
         int mb = c.getSharedPreferences("player", Context.MODE_PRIVATE).getInt("cache_cap_mb", 48);
+        // 防御异常/旧版写入的非法上限：过小或负值会让 trim 把缓存清到只剩一个文件
+        if (mb < 8) mb = 8;
+        if (mb > 2048) mb = 2048;
         return mb * 1024L * 1024L;
     }
 

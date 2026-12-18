@@ -569,7 +569,8 @@ public class FlacEngine {
         int ch = outChannels;
         int p = 0;
         if (floatPath) {
-            float denom = (float) (1 << (depth - 1));
+            // 用 long 计算 1<<(depth-1)：depth=32 时 int 移位会溢出成负数（符号翻转）
+            float denom = (float) (1L << (depth - 1));
             for (int i = 0; i < frames; i++) {
                 for (int c = 0; c < ch; c++) {
                     float f = samples[c][off + i] / denom;
@@ -631,6 +632,10 @@ public class FlacEngine {
                 continue;
             }
             int framesW = w / frameBytes();
+            if (framesW <= 0) {
+                // 返回 0 或不足一帧的字节数：继续循环会原地打转（accepted 不增），直接判失败
+                throw new IOException("AudioTrack write 返回不足一帧：" + w);
+            }
             accepted += framesW;
             writtenInEpoch += framesW;
             if (!firstWriteOk && framesW > 0) {

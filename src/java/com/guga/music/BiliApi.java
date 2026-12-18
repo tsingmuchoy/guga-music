@@ -101,7 +101,9 @@ public class BiliApi {
 
     // ---------------- 基础请求 ----------------
     private JSONObject getJson(String url) throws Exception {
+        if (url == null) throw new Exception("url is empty");
         if (url.startsWith("http://")) url = "https://" + url.substring(7);
+        if (!url.startsWith("https://")) throw new Exception("不支持的地址协议");
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(url).openConnection();
@@ -114,12 +116,12 @@ public class BiliApi {
             int code = c.getResponseCode();
             java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
             if (in == null) throw new Exception("HTTP " + code + "（无响应体）");
-            BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            try { while ((line = r.readLine()) != null) sb.append(line); }
-            finally { r.close(); }
-            return new JSONObject(sb.toString());
+            try {
+                // 限制响应体上限，防异常/恶意大响应把内存吃光
+                return new JSONObject(NetBody.readUtf8(in, 4 * 1024 * 1024));
+            } finally {
+                try { in.close(); } catch (Exception ignored) {}
+            }
         } finally {
             if (c != null) c.disconnect();
         }
@@ -154,8 +156,8 @@ public class BiliApi {
         if (!today.equals(sp.getString("mixin_day", "")) || sp.getString("mixin", null) == null) {
             JSONObject nav = getJson("https://api.bilibili.com/x/web-interface/nav");
             JSONObject d = nav.optJSONObject("data");
+            boolean mixinUpdated = false;
             SharedPreferences.Editor e = sp.edit();
-            e.putString("mixin_day", today);
             JSONObject wi = d == null ? null : d.optJSONObject("wbi_img");
             String img = wi == null ? "" : wi.optString("img_url", "");
             String sub = wi == null ? "" : wi.optString("sub_url", "");
@@ -163,9 +165,16 @@ public class BiliApi {
                 img = img.substring(img.lastIndexOf('/') + 1).replace(".png", "");
                 sub = sub.substring(sub.lastIndexOf('/') + 1).replace(".png", "");
                 e.putString("mixin", Wbi.mixinKey(img, sub));
+                e.putString("mixin_day", today);
             } else {
-                // 偶发风控/字段缺失：沿用手上旧密钥，别让一次 nav 异常把全部 WBI 接口打死
+                // 偶发风控/字段缺失：沿用手上旧密钥，别让一次 nav 异常把全部 WBI 接口打死；
+                // 但指纹日不落盘——否则当天后续请求会认为已刷新过，永远不再重试 nav，
+                // 在手上一份密钥都没有的情况下会让所有 WBI 接口整天失败。
                 Diag.log(appCtx, "🔑 nav 未返回 wbi_img，沿用旧签名密钥");
+                if (sp.getString("mixin", null) != null) {
+                    // 有旧密钥可用：今天先不重复打 nav
+                    e.putString("mixin_day", today);
+                }
             }
             if (d != null && d.optBoolean("isLogin")) {
                 e.putString("uname", d.optString("uname"));

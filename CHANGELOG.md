@@ -6,6 +6,12 @@
 
 - 新改动先记录在这里；正式发布后归入相应版本，并补上 Release、PR、验证结果及未覆盖项。
 
+## [v1.54.17](https://github.com/tsingmuchoy/guga-music/releases/tag/v1.54.17) · 2026-12-18
+
+- 纳入 [MCfywb 的 PR #23](https://github.com/tsingmuchoy/guga-music/pull/23)：新版原子随身听接入、前台服务和音频焦点生命周期、导入和更新下载改进。新版音源可在「原子随身听 → 全部应用 → Apollo」中启用。
+- 原子随身听点歌同时验证队列位置与 BVID，拒绝旧列表误播；列表、当前曲目和歌词共用同一标识。入口：[VivoMusicBrowserService.java](src/java/com/guga/music/VivoMusicBrowserService.java)、[PlayerService.java](src/java/com/guga/music/PlayerService.java)。
+- 回归入口：[GlassRegressionTest.java](tests/android/GlassRegressionTest.java) 中的 `testVivoQueueIdentity`，覆盖换队列、旧序号、刷新后点播和 CID 补齐；Android 测试只在 CI 或明确选定的空白模拟器上运行。普通 Android 模拟器不覆盖 vivo 专有小部件，不宣称本次已在用户手机验证。
+
 ## [v1.54.16](https://github.com/tsingmuchoy/guga-music/releases/tag/v1.54.16) · 2026-12-12
 
 - 全屏播放器：播放模式图标与短标签排在同一行，上一首和下一首对称靠近中央，主播放键仍居中。没有改封面、背景、歌词和玻璃渲染。

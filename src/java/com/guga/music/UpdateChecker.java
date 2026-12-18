@@ -141,7 +141,8 @@ public class UpdateChecker {
                 for (int i = 0; i < assets.length(); i++) {
                     JSONObject a = assets.getJSONObject(i);
                     if (a.optString("name").endsWith(".apk")) {
-                        apkUrl = a.optString("browser_download_url");
+                        String cand = a.optString("browser_download_url");
+                        apkUrl = isAllowedUpdateUrl(cand) ? cand : null;
                         apkSize = a.optLong("size", 0);
                         break;
                     }
@@ -170,7 +171,9 @@ public class UpdateChecker {
                             JSONObject a = assets.getJSONObject(i);
                             if (a.optString("name").endsWith(".apk")) {
                                 String u = a.optString("browser_download_url");
-                                if (u != null && !u.isEmpty()) apkUrl = u;
+                                // API 返回的下载直链同样不可盲信：只接受受信任的 https 域名，
+                                // 否则回退到上面拼好的官方 releases 地址
+                                if (isAllowedUpdateUrl(u)) apkUrl = u;
                                 apkSize = a.optLong("size", 0);
                                 break;
                             }
@@ -196,17 +199,20 @@ public class UpdateChecker {
     private static String latestTag() throws Exception {
         HttpURLConnection c = (HttpURLConnection)
                 new URL("https://github.com/tsingmuchoy/guga-music/releases/latest").openConnection();
-        c.setConnectTimeout(8000);
-        c.setReadTimeout(10000);
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
-        c.getResponseCode();
-        String eff = c.getURL().toString();
-        c.disconnect();
-        int i = eff.indexOf("/tag/");
-        if (i < 0) return null;
-        String tag = eff.substring(i + 5);
-        if (tag.startsWith("v")) tag = tag.substring(1);
-        return tag.matches("[0-9]+(\\.[0-9]+)*") ? tag : null;
+        try {
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(10000);
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+            c.getResponseCode();
+            String eff = c.getURL().toString();
+            int i = eff.indexOf("/tag/");
+            if (i < 0) return null;
+            String tag = eff.substring(i + 5);
+            if (tag.startsWith("v")) tag = tag.substring(1);
+            return tag.matches("[0-9]+(\\.[0-9]+)*") ? tag : null;
+        } finally {
+            c.disconnect();
+        }
     }
 
     /** 打开 App 时的自动检查：每次打开都查（军师提议），有新版才弹窗、用户自行决定更不更；
@@ -248,10 +254,38 @@ public class UpdateChecker {
                 + info.version + "/guga-music-v" + info.version + ".apk";
     }
 
+    /** 更新包只允许来自官方发布渠道的 https 地址（GitHub / Gitee 及其资源域名）。 */
+    private static boolean isAllowedUpdateHost(String host) {
+        if (host == null) return false;
+        host = host.toLowerCase(java.util.Locale.ROOT);
+        return host.equals("github.com") || host.endsWith(".github.com")
+                || host.endsWith(".githubusercontent.com")
+                || host.equals("gitee.com") || host.endsWith(".gitee.com");
+    }
+
+    private static URL validatedUpdateUrl(String raw) throws Exception {
+        if (raw == null || raw.isEmpty()) throw new Exception("下载地址为空");
+        URL u = new URL(raw.trim());
+        String proto = u.getProtocol() == null ? "" : u.getProtocol().toLowerCase(java.util.Locale.ROOT);
+        if (!"https".equals(proto)) throw new Exception("下载地址必须为 https");
+        if (!isAllowedUpdateHost(u.getHost())) throw new Exception("下载地址域名不受信任：" + u.getHost());
+        return u;
+    }
+
+    private static boolean isAllowedUpdateUrl(String raw) {
+        try { validatedUpdateUrl(raw); return true; } catch (Exception e) { return false; }
+    }
+
     /** 点「立即更新」：前台卡内下载；已有同版本校验通过的待装包则直接拉安装，不重复下载 */
     public static void download(final Activity act, final Info info) {
         if (sDownloading) {
             Toast.makeText(act, "正在下载中啦，稍等一下 🐧", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // 版本号会拼进缓存文件名，且下载地址来自网络/历史存档：先做格式与域名白名单校验
+        if (info == null || info.version == null || !info.version.matches("[0-9]+(\\.[0-9]+)*")
+                || !isAllowedUpdateUrl(info.apkUrl)) {
+            Toast.makeText(act, "更新信息不完整，请稍后重新检查更新", Toast.LENGTH_SHORT).show();
             return;
         }
         SharedPreferences sp = act.getSharedPreferences("update", Context.MODE_PRIVATE);
@@ -375,45 +409,57 @@ public class UpdateChecker {
         });
     }
 
-    /** 单次下载：流式写 .part；20 秒读不到新字节视为停滞抛异常（沿用旧看门狗「失败/长时间无增长」口径） */
+    /** 单次下载：流式写 .part；20 秒读不到新字节视为停滞抛异常（沿用旧看门狗「失败/长时间无增长」口径）。
+     *  手动逐跳处理重定向：每一跳都必须是白名单内的 https 地址，禁止被 302 带到任意主机/明文站点。 */
     private static void downloadOnce(String urlStr, File tmp, final UiDialog.Progress dlg) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(urlStr).openConnection();
-        c.setConnectTimeout(10000);
-        c.setReadTimeout(20000);
-        c.setInstanceFollowRedirects(true);
-        c.setRequestProperty("User-Agent", "GugaMusic-Updater");
-        int code = c.getResponseCode();
-        if (code != 200) {
-            c.disconnect();
-            throw new IOException("HTTP " + code);
-        }
-        final long total = c.getContentLengthLong();
-        InputStream in = c.getInputStream();
-        FileOutputStream fos = new FileOutputStream(tmp);
-        byte[] buf = new byte[32768];
-        long done = 0;
-        int n;
-        try {
-            while ((n = in.read(buf)) != -1) {
-                if (sCancelDownload) throw new InterruptedIOException("cancelled");
-                fos.write(buf, 0, n);
-                done += n;
-                final long d = done;
-                if (total > 0) {
-                    dlg.setProgress((int) (d * 100 / total));
-                    dlg.setMessage("下载中 " + fmtSize(d) + " / " + fmtSize(total) + "…");
-                } else {
-                    dlg.setMessage("下载中 " + fmtSize(d) + "…");
+        URL u = validatedUpdateUrl(urlStr);
+        for (int hop = 0; hop <= 5; hop++) {
+            HttpURLConnection c = (HttpURLConnection) u.openConnection();
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(20000);
+            c.setInstanceFollowRedirects(false);
+            c.setRequestProperty("User-Agent", "GugaMusic-Updater");
+            try {
+                int code = c.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = c.getHeaderField("Location");
+                    if (loc == null || loc.isEmpty()) throw new IOException("重定向缺少目标地址");
+                    u = validatedUpdateUrl(new URL(u, loc).toString());
+                    continue;
                 }
+                if (code != 200) throw new IOException("HTTP " + code);
+                final long total = c.getContentLengthLong();
+                InputStream in = c.getInputStream();
+                FileOutputStream fos = new FileOutputStream(tmp);
+                byte[] buf = new byte[32768];
+                long done = 0;
+                int n;
+                try {
+                    while ((n = in.read(buf)) != -1) {
+                        if (sCancelDownload) throw new InterruptedIOException("cancelled");
+                        fos.write(buf, 0, n);
+                        done += n;
+                        final long d = done;
+                        if (total > 0) {
+                            dlg.setProgress((int) (d * 100 / total));
+                            dlg.setMessage("下载中 " + fmtSize(d) + " / " + fmtSize(total) + "…");
+                        } else {
+                            dlg.setMessage("下载中 " + fmtSize(d) + "…");
+                        }
+                    }
+                } finally {
+                    try { fos.close(); } catch (Exception ignored) {}
+                    try { in.close(); } catch (Exception ignored) {}
+                }
+                if (total > 0 && done != total) {
+                    throw new IOException("长度不符：收到 " + done + "，应为 " + total);
+                }
+                return;
+            } finally {
+                c.disconnect();
             }
-        } finally {
-            try { fos.close(); } catch (Exception ignored) {}
-            try { in.close(); } catch (Exception ignored) {}
-            c.disconnect();
         }
-        if (total > 0 && done != total) {
-            throw new IOException("长度不符：收到 " + done + "，应为 " + total);
-        }
+        throw new IOException("重定向次数过多");
     }
 
     /** 校验待装包：合格返回 null，不合格返回中文原因（并已记诊断）。大小有元数据时严格对；
