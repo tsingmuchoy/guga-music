@@ -1,6 +1,7 @@
 package com.guga.music;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.media.MediaDescription;
 import android.media.browse.MediaBrowser;
 import android.media.session.MediaSession;
@@ -9,9 +10,13 @@ import android.os.Handler;
 import android.os.Looper;
 import android.service.media.MediaBrowserService;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * vivo 原子随身听（包名 com.vivo.musicwidgetmix）适配 —— 框架 MediaBrowserService（协作通道）。
@@ -35,9 +40,13 @@ import java.util.List;
  *       <b>不是</b>塞进 BrowserRoot extras，塞 extras 无效。</li>
  *   <li>浏览：它只认三个固定根 id —— {@code vivomusicmix_current_list}（正在播放）、
  *       {@code vivomusicmix_favorite_list}（收藏）、{@code vivomusicmix_local_list}（本地），
- *       通过 subscribe(parentId, options) 拉取，options 里带 {@code vivomusicmix_key_media_page}（页码）。</li>
- *   <li>条目：mediaId→歌单标识，title→曲名，subtitle→歌手；最后一条的 description extras 带上
- *       {@code vivomusicmix_key_has_more} / {@code vivomusicmix_key_media_page} 表示还有没有下一页。</li>
+ *       通过 subscribe(parentId, options) 拉取，options 里带 {@code vivomusicmix_key_media_page}（页码）。
+ *       注意 17.0.10.2 的 c0 每次翻页/刷新都会新增一个永不取消的订阅，且广播
+ *       {@code notifyChildrenChanged} 会把所有历史页订阅按各自页码重放，所以广播刷新要极度克制
+ *       （见 {@link #onQueueChanged()}）。</li>
+ *   <li>条目：mediaId→歌单标识，title（MediaDescription.title）→曲名，subtitle→歌手；
+ *       最后一条的 description extras 带上 {@code vivomusicmix_key_has_more} 与
+ *       {@code vivomusicmix_key_media_page}（c0 当作 pageNext，即下一页页码，回 {@code page+1}）。</li>
  *   <li>点播：{@code playFromMediaId(mediaId, extras)}，extras 里 {@code vivomusicmix_key_list}
  *       指明来自哪个列表。</li>
  * </ul>
@@ -77,6 +86,22 @@ public class VivoMusicBrowserService extends MediaBrowserService {
     private volatile boolean favLoading = false;
     private final Object favLock = new Object();   // 多个 Binder 线程可能同时订阅收藏列表
 
+    /**
+     * 分页订阅安全门（17.0.10.2 复核）：
+     * 小部件 c0 每翻一页都会用新的回调 token 调一次 subscribe(parentId, options, callback)，
+     * 平台 MediaBrowserService 的订阅表只增不减（c0 从不 unsubscribe），而且
+     * notifyChildrenChanged 的 options 匹配只看标准 key（EXTRA_MEDIA_ID/START_TIME，都是空值），
+     * 所以任何一次广播都会把**所有历史页订阅**各自按自己的页码回调一遍：
+     * c0 对 page==0 的回调会 clear 缓存、page>0 的 addAll，顺序无保证，会把它的列表缓存
+     * 拼乱/重复（随后按索引点歌就越界或播错歌），UI 侧还会把每页数据重复 addAll。
+     * 因此只在“小部件刚连上、只订阅过一次、且还没下发过任何条目”时才允许广播重拉
+     * （典型场景：小部件先于播放服务就绪，首屏拿到空列表）。之后一律不再广播，列表刷新
+     * 交给小部件自己的下拉刷新（它会重新订阅第一页）。
+     */
+    private final AtomicInteger loadCalls = new AtomicInteger(0);
+    private volatile boolean deliveredAny = false;
+    private volatile boolean notifySent = false;
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -104,15 +129,14 @@ public class VivoMusicBrowserService extends MediaBrowserService {
             if (ps != null) t = ps.getSessionToken();
         }
         if (t == null) {
-            // Android 17 起后台不能无 WIU 启动前台播放服务：应用不在可见态时不再反复尝试拉起，
-            // 等用户打开 App 后 PlayerService 建立会话会通过 onSessionReady 立即补发 token。
-            boolean canTryStart = GugaApp.startedCount > 0 || android.os.Build.VERSION.SDK_INT < 37;
-            if (canTryStart && tokenRetry < 40) { // 最多等约 20 秒
+            // 小部件先于播放服务连接时，尽量把 PlayerService 拉起来拿 token。
+            // Android 17 起 ensureStarted 在后台只起普通 Service（不进前台、不贴通知、不出声），
+            // 系统若拒绝会抛异常被吞掉，等用户打开 App 后 onSessionReady 再补发 token。
+            if (tokenRetry < 40) { // 最多等约 20 秒
                 tokenRetry++;
                 try {
                     PlayerService.ensureStarted(this);
                 } catch (Exception ignored) {
-                    // 后台起前台服务在 Android 12+ 可能被拒，等应用自己起来即可
                 }
                 main.postDelayed(new Runnable() {
                     @Override public void run() { publishToken(null); }
@@ -136,16 +160,25 @@ public class VivoMusicBrowserService extends MediaBrowserService {
         }
     }
 
-    /** 播放队列变化（点歌单、切歌、恢复存档、随机重排等）后通知已订阅的小部件重新拉列表。
-     *  MediaBrowserService 的 onLoadChildren 只在 subscribe 那一刻触发一次，不主动
-     *  notifyChildrenChanged 的话，小部件首次订阅拿到的空列表会一直留在界面上。
-     *  带 options 的重载让框架沿用订阅时的页码重新回调 onLoadChildren(parentId, result, options)。 */
+    /** 播放队列内容变化（整份队列被替换、冷启动恢复存档）后，尝试让小部件重新拉一次列表。
+     *  平台只在 subscribe 那一刻回调 onLoadChildren，不 notifyChildrenChanged 的话小部件首屏
+     *  拿到的空列表会一直空着。但 c0 每翻一页都会新增一个永不取消的订阅，广播一次就会把
+     *  所有历史页按各自页码全部重放 → c0 的列表缓存/UI 列表被重复拼装。
+     *  所以这里加了安全门：只有“至今只收到过一次加载请求且从未下发过任何条目”的历史阶段
+     *  才值得广播一次（见 {@link #loadCalls} / {@link #deliveredAny} 注释），之后一律静默，
+     *  避免切歌/换队列时把用户已经翻出来的列表搞乱。 */
     public static void onQueueChanged() {
         final VivoMusicBrowserService s = inst;
         if (s == null) return;
         s.main.post(() -> {
             try {
-                // 无参重载会通知该 parentId 下的所有订阅，并沿用各自订阅时的 options（页码）
+                // 只在“唯一一次订阅、首屏拿到的是空列表、现在终于有内容可下发”的窗口广播一次。
+                // 一旦成功下发过内容、或已经广播过、或订阅超过一次（翻页/多次刷新会累积订阅），
+                // 就永不再广播，避免多页订阅被重放导致列表重复、点歌按索引越界。
+                if (s.deliveredAny || s.notifySent || s.loadCalls.get() != 1) return;
+                PlayerService ps = PlayerService.get();
+                if (ps == null || ps.getQueue().isEmpty()) return;
+                s.notifySent = true;
                 s.notifyChildrenChanged(LIST_CURRENT);
             } catch (Exception ignored) {}
         });
@@ -177,16 +210,21 @@ public class VivoMusicBrowserService extends MediaBrowserService {
         // options 来自任意可绑定本导出服务的客户端：先夹住上界，别让 page*PAGE_SIZE 溢出成负数
         page = Math.min(page, Integer.MAX_VALUE / PAGE_SIZE);
         if (LIST_CURRENT.equals(parentId)) {
+            loadCalls.incrementAndGet();
+            if (page > 0) deliveredAny = true;   // 已经存在多页订阅：从此不再广播刷新
             PlayerService ps = PlayerService.get();
             if (ps == null) {
-                // 小部件可能先于 App 启动（此时播放服务还没起来）：先回一个空结果让订阅成立，
-                // 再尝试拉起服务；服务 onCreate 恢复存档队列后会 onQueueChanged 触发重拉。
-                // 后台起前台服务在 Android 12+ 可能被拒，失败就等用户自己打开 App。
+                // 小部件经常先于播放服务连接（是它把本进程拉起来的，此时 PlayerService 还没创建）。
+                // 先尝试拉起普通 Service；同时直接读 player_state 存档给出首屏列表——
+                // 若只回空列表、指望之后 notifyChildrenChanged 补，小部件会一直空着，
+                // 且多页订阅后也没法再安全广播。
                 try { PlayerService.ensureStarted(this); } catch (Exception ignored) {}
                 ps = PlayerService.get();
             }
-            List<Track> q = ps == null ? Collections.<Track>emptyList() : ps.getQueue();
-            result.sendResult(pageItems(q, page, LIST_CURRENT));
+            List<Track> q = ps == null ? loadSavedQueue() : ps.getQueue();
+            List<MediaBrowser.MediaItem> out = pageItems(q, page, LIST_CURRENT);
+            if (!out.isEmpty()) deliveredAny = true;
+            result.sendResult(out);
         } else if (LIST_LOCAL.equals(parentId) || LIST_FAVORITE.equals(parentId)) {
             // 用户要求：原子随身听只保留「正在播放」列表，不要收藏 / 本地（下载）列表。
             // 小部件的列表 Tab 显隐与循环模式图标共用 support_event 的 512/1024 位，
@@ -195,6 +233,34 @@ public class VivoMusicBrowserService extends MediaBrowserService {
             result.sendResult(new ArrayList<MediaBrowser.MediaItem>());
         } else {
             result.sendResult(new ArrayList<MediaBrowser.MediaItem>());
+        }
+    }
+
+    /** 播放服务尚未创建时的首屏数据源：直接读 PlayerService 的 player_state 存档
+     *  （字段与 {@code PlayerService.persistState()} / {@code restoreState()} 完全一致）。
+     *  进程被小部件拉起但 PlayerService 还没起来时，若只回空列表，小部件首屏会一直空着。 */
+    private List<Track> loadSavedQueue() {
+        try {
+            SharedPreferences sp = getSharedPreferences("player_state", MODE_PRIVATE);
+            String json = sp.getString("queue_json", null);
+            if (json == null || json.isEmpty()) return Collections.emptyList();
+            JSONArray arr = new JSONArray(json);
+            List<Track> out = new ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                Track t = new Track();
+                t.bvid = o.optString("bvid");
+                t.cid = o.optLong("cid");
+                t.title = o.optString("title");
+                t.cover = o.optString("cover");
+                t.author = o.optString("author");
+                t.durationSec = o.optInt("duration");
+                if (t.bvid != null && !t.bvid.isEmpty()) out.add(t);
+            }
+            return out;
+        } catch (Throwable t) {
+            return Collections.emptyList();
         }
     }
 
@@ -321,7 +387,9 @@ public class VivoMusicBrowserService extends MediaBrowserService {
             if (i == lastValid) {
                 extras = new Bundle();
                 extras.putBoolean(KEY_HAS_MORE, to < src.size());
-                extras.putInt(KEY_PAGE, page);
+                // 17.0.10.2 的 c0 把这个值记作 pageNext（musicList.setPageIndex(i10)，日志"pageNext"），
+                // 语义是“下一页页码”而不是当前页；UI 自己用 mCurrentPage 自增，但协议上回 page+1 才自洽。
+                extras.putInt(KEY_PAGE, page + 1);
             }
             out.add(item(listId + ":" + i, t, extras));
         }

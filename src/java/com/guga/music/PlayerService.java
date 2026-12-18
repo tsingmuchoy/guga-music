@@ -5,9 +5,11 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.database.ContentObserver;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -19,6 +21,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.provider.Settings;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -43,7 +46,13 @@ public class PlayerService extends Service {
 
     public static final int MODE_SEQ = 0, MODE_LOOP = 1, MODE_SHUFFLE = 2;
     private static final String CH = "player";
+    /** “通知中心原子随身听已接管”时的静默占位渠道：IMPORTANCE_MIN（无状态栏图标/无声/折叠） */
+    private static final String CH_HIDDEN = "player_silent";
     private static final int NID = 42;
+    // vivo 通知中心“显示原子随身听”的开关与音源（OriginOS 6 / Android 17 实测键名）
+    private static final String KEY_VIVO_NOTI_CENTER = "vivo_widget_music_notification_center_switch";
+    private static final String KEY_VIVO_MUSIC_SOURCE = "MusicWidgetMix_MusicSource";
+    private static final String KEY_VIVO_PLAY_PKG = "music_widget_mix_play_pkg_key";
 
     private static PlayerService inst;
     public static PlayerService get() { return inst; }
@@ -155,6 +164,11 @@ public class PlayerService extends Service {
     /** 是否正以 mediaPlayback 前台服务运行。Android 17 起不再常驻前台：
      *  只有真正要播放（或加载待播）时才进入前台，暂停/结束/永久失焦时退出。 */
     private boolean fgActive = false;
+    /** 当前前台通知是否以“静默占位”样式贴出（通知中心原子随身听已接管时） */
+    private boolean fgHidden = false;
+    /** 静默占位下用户把通知划掉过：本轮前台阶段不再回贴，直到下次进入前台 */
+    private boolean hiddenDismissed = false;
+    private ContentObserver notiCenterObserver;
     /** 临时失焦（AUDIOFOCUS_LOSS_TRANSIENT）后，GAIN 回来时是否自动续播 */
     private boolean resumeOnFocusGain = false;
     /** 是否处于 CAN_DUCK 临时压低音量状态 */
@@ -164,11 +178,13 @@ public class PlayerService extends Service {
      * 把播放服务拉起来（仅启动，不占前台）。
      * <p>Android 17（API 37）后台音频强化：FGS 必须带 while-in-use 能力才能播放，而后台无可见界面时
      * 既拿不到 WIU、{@code startForeground} 也可能抛 {@code ForegroundServiceStartNotAllowedException}。
-     * 因此这里不再无条件 {@code startForegroundService}：
+     * 因此这里不无条件 {@code startForegroundService}：
      * <ul>
      *   <li>应用可见（有 started Activity）：普通 {@code startService}，真正开播时再 {@link #enterForeground()}；</li>
-     *   <li>后台（vivo 原子随身听等）：Android 16 及以前沿用旧行为拉起前台服务；Android 17+ 只记日志，
-     *       等用户操作（打开 App / 通知按钮 / 小部件点播）时由对应路径进入前台。</li>
+     *   <li>Android 16 及以前的后台：沿用旧行为拉起前台服务；</li>
+     *   <li>Android 17+ 的后台：只尝试 {@code startService}（普通 Service，不 startForeground、不贴通知、不出声）。
+     *       小部件先于播放服务连接时会走这里，把 PlayerService 拉起来取得会话 token/队列；
+     *       系统若因后台限制拒绝，异常被吞掉，等用户打开 App 或系统媒体回调（带 FGS 宽限）再继续。</li>
      * </ul>
      */
     public static void ensureStarted(Context ctx) {
@@ -181,7 +197,8 @@ public class PlayerService extends Service {
             // 旧系统：保留原逻辑（onStartCommand 里 5 秒内补 startForeground）
             try { ctx.startForegroundService(it); } catch (Exception e) { Diag.log(ctx, "启动播放服务失败：" + e); }
         } else {
-            Diag.log(ctx, "⏸ 后台不主动启动播放服务（Android 17 需应用可见或用户操作触发）");
+            // Android 17 后台：普通 startService；不会触发前台服务限制（onStartCommand 里也刻意不进前台）
+            try { ctx.startService(it); } catch (Exception e) { Diag.log(ctx, "后台启动播放服务被拒（等应用可见）：" + e); }
         }
     }
 
@@ -363,6 +380,7 @@ public class PlayerService extends Service {
         Lyrics.setEditListener(this::refreshVivoLyrics);
 
         createChannel();
+        registerNotiCenterObserver();
         // 注意：这里不再无条件 startForeground（旧版常驻「点一首歌开始听吧」通知）。
         // Android 17 后台音频强化要求播放结束即退出前台、仅用户发起播放时进入前台；
         // 真正开播由 startTrack()/toggle() 走 enterForeground()（见下方）。
@@ -1359,8 +1377,9 @@ public class PlayerService extends Service {
         refreshSessionArt(t);
         // 给原子随身听换词：内部会先清空旧词再异步取新词，避免新歌开头显示上一首的尾句
         loadVivoLyrics(t);
-        // 播放队列/当前曲变了，通知原子随身听重新拉「正在播放」列表（它只在 subscribe 时拉一次）
-        try { VivoMusicBrowserService.onQueueChanged(); } catch (Exception ignored) {}
+        // 注意：切歌只改“当前项”，播放列表内容没变，不再广播 onQueueChanged。
+        // c0 每翻一页都会新增一个永不取消的订阅，广播一次会把所有历史页按各自页码重放，
+        // 打乱它自己的列表缓存（详见 VivoMusicBrowserService.onQueueChanged 注释）。
     }
 
     private void fireError(String msg) {
@@ -1550,8 +1569,20 @@ public class PlayerService extends Service {
             int fl = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
             session.setSessionActivity(PendingIntent.getActivity(this, 9, open, fl));
             session.setCallback(new MediaSession.Callback() {
-                @Override public void onPlay() { if (!playing) toggle(); }
-                @Override public void onPause() { if (playing) toggle(); }
+                @Override public void onPlay() {
+                    if (playing) return;
+                    if (preparing) {
+                        // 加载中又被点“播放”：清掉之前记下的“就绪后保持暂停”，就绪即自动开播
+                        restartPaused = false;
+                        return;
+                    }
+                    toggle();
+                }
+                @Override public void onPause() {
+                    if (playing) { toggle(); return; }
+                    // 加载中（BUFFERING）用户点了暂停：记下来，就绪后停在暂停态而不是自动开播
+                    if (preparing) restartPaused = true;
+                }
                 @Override public void onSkipToNext() { next(true); }
                 @Override public void onSkipToPrevious() { prev(); }
                 @Override public void onSeekTo(long pos) { seekTo((int) Math.max(0, pos)); }
@@ -2351,6 +2382,74 @@ public class PlayerService extends Service {
         // minSdk 27：通知渠道是 API 26 起的必备项，无条件创建
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         nm.createNotificationChannel(new NotificationChannel(CH, "播放控制", NotificationManager.IMPORTANCE_LOW));
+        // 通知中心原子随身听接管时的静默占位渠道：最低重要级——不出声、不震动、不进状态栏、
+        // 无角标，通知栏里只折叠成一条极矮的静默行。
+        NotificationChannel silent = new NotificationChannel(CH_HIDDEN, "后台播放（静默占位）",
+                NotificationManager.IMPORTANCE_MIN);
+        silent.setShowBadge(false);
+        silent.enableVibration(false);
+        silent.setSound(null, null);
+        silent.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+        nm.createNotificationChannel(silent);
+    }
+
+    /**
+     * 检测 vivo 通知中心是否已接管本应用的正在播放（OriginOS 6 / Android 17 实测）：
+     * <ul>
+     *   <li>全局开关：{@code Settings.Secure["vivo_widget_music_notification_center_switch"] == 1}
+     *       （设置里“通知中心显示原子随身听”）；</li>
+     *   <li>音源指向本应用：{@code Settings.Secure["MusicWidgetMix_MusicSource"]} 或
+     *       {@code Settings.System["music_widget_mix_play_pkg_key"]} 等于本包名。</li>
+     * </ul>
+     * vivo 的通知中心对白名单应用会用 {@code MediaCoordinator} 的过滤器自动隐藏媒体通知，但那份名单
+     * 硬编码在 VivoMusicMixCard 的 {@code WhitelistManager} 里（不含第三方自定义音源），且 App 无法
+     * 把自己加进去，所以只能自己隐藏（见 {@link #buildHiddenNotification()}）。
+     */
+    private boolean hideNotificationForNotiCenter() {
+        try {
+            ContentResolver cr = getContentResolver();
+            if (Settings.Secure.getInt(cr, KEY_VIVO_NOTI_CENTER, 0) != 1) return false;
+            String pkg = getPackageName();
+            String src = Settings.Secure.getString(cr, KEY_VIVO_MUSIC_SOURCE);
+            String last = Settings.System.getString(cr, KEY_VIVO_PLAY_PKG);
+            return pkg.equals(src) || pkg.equals(last);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 监听“通知中心显示原子随身听”开关与音源切换：播放中即时在媒体通知 ↔ 静默占位间切换。 */
+    private void registerNotiCenterObserver() {
+        try {
+            notiCenterObserver = new ContentObserver(new android.os.Handler(android.os.Looper.getMainLooper())) {
+                @Override public void onChange(boolean self) {
+                    try { updateNotification(); } catch (Exception ignored) {}
+                }
+            };
+            ContentResolver cr = getContentResolver();
+            cr.registerContentObserver(Settings.Secure.getUriFor(KEY_VIVO_NOTI_CENTER), false, notiCenterObserver);
+            cr.registerContentObserver(Settings.Secure.getUriFor(KEY_VIVO_MUSIC_SOURCE), false, notiCenterObserver);
+            cr.registerContentObserver(Settings.System.getUriFor(KEY_VIVO_PLAY_PKG), false, notiCenterObserver);
+        } catch (Throwable ignored) {}
+    }
+
+    /** “通知中心已有原子随身听卡片”时的 FGS 占位通知。
+     *  Android 14+ 前台服务通知不能被 App 取消（设备 NMS 的取消校验带
+     *  {@code FLAG_FOREGROUND_SERVICE} 过滤，vivo 只对 SystemUI 放行），所以只能把通知降到最低存在感：
+     *  走 IMPORTANCE_MIN 静默渠道、不带 MediaStyle / 歌名 / 操作按钮 / 大图，只留必需的小图标。
+     *  这样系统仍满足“FGS 必须有通知”，而通知栏里不再出现与原子随身听重复的媒体卡片。 */
+    private Notification buildHiddenNotification() {
+        Intent open = new Intent(this, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        PendingIntent content = PendingIntent.getActivity(this, 0, open, flags);
+        return new Notification.Builder(this, CH_HIDDEN)
+                .setSmallIcon(R.drawable.ic_stat_apollo)
+                .setContentIntent(content)
+                .setDeleteIntent(act("repost", 4))
+                .setOngoing(true)
+                .setShowWhen(false)
+                .build();
     }
 
     private PendingIntent act(String action, int code) {
@@ -2399,11 +2498,36 @@ public class PlayerService extends Service {
     }
 
     private void postNotification() {
-        // 不在前台播放服务态就不主动贴通知：避免 App 刚打开、或已结束播放后残留一条
-        // 无法被系统当作媒体通知管理的常驻通知（Android 17 起前台服务只在播放期间存在）
-        if (!fgActive) return;
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        nm.notify(NID, currentNotification());
+        boolean hide = hideNotificationForNotiCenter();
+        // 不在前台播放服务态就不主动贴通知：避免 App 刚打开、或已结束播放后残留一条
+        // 无法被系统当作媒体通知管理的常驻通知（Android 17 起前台服务只在播放期间存在）。
+        // 暂停后 detach 保留的普通通知（非 FGS）在“通知中心已接管”时顺手取消，避免双份。
+        if (!fgActive) {
+            if (hide) { try { nm.cancel(NID); } catch (Exception ignored) {} }
+            return;
+        }
+        try {
+            if (hide) {
+                // 用户已经把静默占位划掉：本轮前台阶段不再回贴（重新播放/重新进入前台时重置）
+                if (hiddenDismissed) return;
+                Notification n = buildHiddenNotification();
+                if (!fgHidden) {
+                    fgHidden = true;
+                    startForegroundCompat(n);
+                } else {
+                    nm.notify(NID, n);
+                }
+            } else {
+                Notification n = currentNotification();
+                if (fgHidden) {
+                    fgHidden = false;
+                    startForegroundCompat(n);   // 从静默占位切回正常媒体通知
+                } else {
+                    nm.notify(NID, n);
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     private void updateNotification() {
@@ -2436,26 +2560,35 @@ public class PlayerService extends Service {
     private boolean enterForeground() {
         try { if (session != null) session.setActive(true); } catch (Exception ignored) {}
         if (fgActive) return true;
+        boolean hide = hideNotificationForNotiCenter();
         try {
-            startForegroundCompat(currentNotification());
+            hiddenDismissed = false;
+            fgHidden = hide;
+            startForegroundCompat(hide ? buildHiddenNotification() : currentNotification());
             fgActive = true;
-            Diag.log(this, "⏫ 进入前台播放服务（mediaPlayback）");
+            Diag.log(this, hide ? "⏫ 进入前台播放服务（mediaPlayback；通知中心原子随身听已接管→静默占位）"
+                    : "⏫ 进入前台播放服务（mediaPlayback）");
             return true;
         } catch (Exception e) {
+            fgHidden = false;
             Diag.log(this, "⏫ 进入前台播放服务失败：" + e);
             return false;
         }
     }
 
     /** 退出前台服务。removeNotification=true 时移除通知（播放真正结束）；
-     *  false 时 detach 保留通知（用户暂停/短暂失焦后仍可从通知或锁屏继续控制）。 */
+     *  false 时 detach 保留通知（用户暂停/短暂失焦后仍可从通知或锁屏继续控制）。
+     *  但“通知中心原子随身听已接管”时一律移除：控制面已有系统卡片，不需要再留一条重复通知。 */
     private void leaveForeground(boolean removeNotification) {
         if (!fgActive) return;
+        boolean remove = removeNotification || hideNotificationForNotiCenter();
         try {
-            stopForeground(removeNotification ? STOP_FOREGROUND_REMOVE : STOP_FOREGROUND_DETACH);
+            stopForeground(remove ? STOP_FOREGROUND_REMOVE : STOP_FOREGROUND_DETACH);
         } catch (Exception ignored) {}
         fgActive = false;
-        Diag.log(this, removeNotification ? "⏬ 退出前台播放服务并移除通知" : "⏬ 退出前台播放服务（保留通知）");
+        fgHidden = false;
+        Diag.log(this, remove ? "⏬ 退出前台播放服务并移除通知（通知中心已接管或播放结束）"
+                : "⏬ 退出前台播放服务（保留通知）");
     }
 
     /** 播放真正结束（顺序播完最后一首 / 不可恢复错误）：结束会话、归还焦点、退出前台并移除通知。
@@ -2480,10 +2613,16 @@ public class PlayerService extends Service {
             switch (intent.getAction()) {
                 case "repost":
                     // 安卓 14+ 允许用户划掉前台服务通知；媒体面（通知中心/锁屏）靠这条通知挂载，
-                    // 划掉后若不回贴，音乐还在放但控制面消失——只要队列还在就立刻重新贴出
+                    // 划掉后若不回贴，音乐还在放但控制面消失——只要队列还在就立刻重新贴出。
+                    // 但通知中心原子随身听已接管时，占位通知被划掉就让它保持隐藏（不再回贴）。
                     if (current() != null) {
-                        Diag.log(this, "（通知被划掉，已重新贴出）");
-                        updateNotification();
+                        if (hideNotificationForNotiCenter()) {
+                            hiddenDismissed = true;
+                            Diag.log(this, "（静默占位被划掉，通知中心已接管控制面，不再回贴）");
+                        } else {
+                            Diag.log(this, "（通知被划掉，已重新贴出）");
+                            updateNotification();
+                        }
                     }
                     break;
                 case "toggle": toggle(); break;
@@ -2525,6 +2664,14 @@ public class PlayerService extends Service {
         // 归还音频焦点：进程还活着时系统不会自动回收，别的音乐 App 会一直拿不到焦点
         try { abandonFocus(); } catch (Exception ignored) {}
         fgActive = false;
+        fgHidden = false;
+        // 注销通知中心设置观察者（ContentObserver 持有本 Service，不注销会泄漏）
+        try {
+            if (notiCenterObserver != null) {
+                getContentResolver().unregisterContentObserver(notiCenterObserver);
+                notiCenterObserver = null;
+            }
+        } catch (Exception ignored) {}
         // 系统活跃播放回调里持有本 Service，销毁时必须注销
         try {
             if (playbackCb != null && audioMgr != null) {

@@ -133,7 +133,7 @@ export ANDROID_SDK=/path/to/android-sdk
 
 ### v1.51.0（2026-11-02，贡献：MC风月无边）
 
-- 📱 **vivo 原子随身听（Origin Player）适配**：新增导出媒体浏览器服务 `.VivoMusicBrowserService`，走小部件的「协作通道」而非通用兜底。支持传输控制（播停 / 上下曲 / 进度 / seek）、正在播放列表浏览与点播、循环模式双向同步、**歌词透传**（MediaSession extras → 面板歌词行）；未做投屏与小部件喜欢/收藏动作。协议契约见 [docs/vivo-protocol.md](docs/vivo-protocol.md)（已按 2026-12-18 提取的 Android 17 / 原子随身听 17.0.10.2 复核）
+- 📱 **vivo 原子随身听（Origin Player）适配**：新增导出媒体浏览器服务 `.VivoMusicBrowserService`，走小部件的「协作通道」而非通用兜底。支持传输控制（播停 / 上下曲 / 进度 / seek）、正在播放列表浏览与点播、循环模式双向同步、**歌词透传**（MediaSession extras → 面板歌词行）；未做投屏与小部件喜欢/收藏动作。协议契约见 [docs/vivo-protocol.md](docs/vivo-protocol.md)（已按 2026-12-18 提取的 Android 17 / 原子随身听 17.0.10.2 复核）；通知中心原子随身听接管时自动把本应用媒体通知切为静默占位（避免双份媒体卡片）
 - ⚙️ **音源启用（无需 adb）**：原子随身听 17.0.10.2 起支持在手机上自定义音源应用——打开「原子随身听 → 全部应用 → Apollo → 在原子随身听显示」即可。旧版靠 `tools/vivo-whitelist.py` 写 `Settings.System` / `Settings.Secure` 名单的做法已废弃并删除（新版名单由小部件自己的界面维护，不再需要 shell / adb）；权限 64/512/1024 能力位按新版 `EventType` 校准为 2463
 - 🏝️ **自绘悬浮岛与状态栏歌词未动**：本次只加 vivo 协作通道，App 自带的悬浮岛（仿原子岛样式）与状态栏歌词一行未改
 

@@ -73,6 +73,10 @@
   `subscribe(parentId, options)`，options 带 `vivomusicmix_key_media_page`（页码，0 起）。
 - **条目字段**：mediaId = `<列表id>:<序号>`，title = 曲名，subtitle = 歌手；最后一条的
   description extras 带 `vivomusicmix_key_has_more`(boolean) / `vivomusicmix_key_media_page`(int)。
+  17.0.10.2 的 `c0$c.b()` 取的是 `MediaDescriptionCompat.q()`（title）与 `p()`（subtitle）——
+  已核对 support 库字段映射（`q()=f517b=title`，`p()=f518c=subtitle`），项目的 `setTitle`/`setSubtitle` 正确。
+  extras 里的 page 被 c0 记作 `pageNext`（`musicList.setPageIndex(i10)`），语义是**下一页页码**，
+  项目回 `page + 1`（小部件 UI 自己用 `mCurrentPage++` 推进，不读这个值，但协议上回下一页才自洽）。
   当前项目只在「正在播放」返回真实条目，收藏/本地返回空列表（数据层隐藏内容，但保留 Tab 图标避免置灰）。
 - **点播**：`playFromMediaId(mediaId, extras)`（对应平台 `MediaSession.Callback.onPlayFromMediaId`），
   extras 里 `vivomusicmix_key_list` 指明来源列表；`VivoMusicBrowserService.playMediaId()`
@@ -95,8 +99,17 @@
   小部件 `c0$b.j()` 先比对 event 名再从 bundle 取 `key_action` 分发。17.0.10.2 的 `c0.n0()`
   只识别 `vivomusicmix.media.action.PLAY_MODE` / `FAVORITE` / `GET_LIST` 三种。
 - **平台 `MediaMetadata` 允许自定义 key**（只对系统已知 key 做类型校验），vivo 私有字段可直接 put。
-- **列表刷新**：框架只在订阅那一刻回调一次 `onLoadChildren`，队列变化必须主动
-  `notifyChildrenChanged(parentId)`，否则小部件首次订阅拿到的空列表会一直留着。
+- **列表刷新（17.0.10.2 修订）**：框架只在订阅那一刻回调一次 `onLoadChildren`，但**不能随意
+  `notifyChildrenChanged`**：`c0` 每翻一页/每次下拉刷新都会用新的回调 token 再 subscribe 一次，
+  平台 `MediaBrowserService` 的订阅表只增不减（c0 从不 unsubscribe），且 `notifyChildrenChanged`
+  的 options 匹配（`MediaBrowserUtils.hasDuplicatedItems`）只比标准 key（EXTRA_MEDIA_ID/START_TIME，
+  都是空值），所以广播一次 = 所有历史页订阅各自按自己的页码回调一遍：c0 对 page==0 会清空列表缓存、
+  page>0 会追加，顺序无保证 → 缓存/UI 列表重复，按索引点歌错位甚至越界；UI 还会把每页 `addAll` 多次。
+  现在：切歌（`fireTrack`）不再广播；`VivoMusicBrowserService.onQueueChanged()` 只在
+  「仅 1 次加载请求、尚未下发过内容、队列非空、尚未广播过」的窗口广播一次（`loadCalls`/`deliveredAny`/`notifySent`）。
+  冷启动首屏不再依赖广播：`onLoadChildren` 在 `PlayerService.get()==null` 时同步读
+  `player_state` 存档（`loadSavedQueue()`）返回列表，同时后台只起普通 Service 尝试拉起播放服务
+  （`ensureStarted` 在 API 37 不再调用 `startForegroundService`，避免 FGS 限制/5 秒崩溃）。
 - `onGetRoot` 的 `BrowserRoot` extras **不被读取**（`c0.onConnected()` 只取 session token）。
 - `sendSessionEvent` 在本协议里只用于错误回执；正常模式同步靠 `onMetadataChanged`。
 
@@ -163,8 +176,9 @@
 ## 6. 现状与边界
 
 **已实现**：小部件发现与准入（用户界面开启）、传输控制（播/停/上下曲/进度/seek）、
-正在播放列表（收藏/本地返回空）、点播、循环模式双向同步、队列变化 `notifyChildrenChanged`、
-能力帧首发、当前曲目高亮、错误回执（505 未登录）、歌词透传。
+正在播放列表（收藏/本地返回空）、点播、循环模式双向同步、队列变化（受限）`notifyChildrenChanged`、
+能力帧首发、当前曲目高亮、错误回执（505 未登录）、歌词透传、
+通知中心原子随身听接管时自动隐藏本应用媒体通知（见第 7 节）。
 
 **未实现**：
 - 喜欢/收藏动作（`onSetRating` 在 API 36+ 参数类型变化，刻意不覆写，能力位 64 已清）；
@@ -186,3 +200,52 @@
 - 2026-12-18 在 V2339FA / Android 17 / 原子随身听 17.0.10.2 上重新提取 APK 逆向复核：
   `support.service` 被发现、`custom_insert_music_white_list` 含 `com.guga.music`，协议 key 与
   `c0` 消费点一致；设备上 `show_in_player` 尚未在界面开启，小部件尚未绑定本应用（需按第 2 节操作后复测）。
+- 2026-12-18 再次在真机（OriginOS / Android 17，Apollo 1.54.16）验证：播放时下拉通知中心，
+  顶部出现 vivo 原子随身听卡片（歌名/封面/进度/按钮正常，说明列表、元数据、传输控制链路工作），
+  下方“通知中心”列表里 **Apollo 自己的 MediaStyle 通知仍然重复显示**——这就是第 7 节要解决的现状。
+
+## 7. 通知中心原子随身听接管时隐藏本应用通知（2026-12-18）
+
+### 7.1 系统是怎么决定“隐藏媒体通知”的（为什么没自动隐藏 Apollo）
+
+`SystemUI` 的 `MediaCoordinator`（`statusbar/notification/collection/coordinator/MediaCoordinator.java`）
+注册了一个 `NotifFilter`，把媒体通知从通知列表里过滤掉（即 vivo 文案说的“同时隐藏三方应用的媒体通知”），
+条件全部满足才生效：
+
+1. `QuickSettingsUtils.isSupportQsMixMusic(ctx)`；
+2. 国内版：`VivoNotiSettingDBUtils.mEnableDisplayMusic == true`，即
+   `Settings.Secure["vivo_widget_music_notification_center_switch"] == 1`；
+3. 通知是媒体通知（`MediaDataManager.isMediaNotification(sbn)` 或 `entry.mIsMedia`）；
+4. 国内版：`VivoNotiMixMusicController.inMixMusicWhitelist(userId, pkg)` 为 true —— 名单 `supportPkgList`
+   由通知中心插件 `VivoMusicMixCard`（`CCMUiPlugin` → `WhitelistManager.getMusicWhitelist()`）通过
+   `onMixMusicInterfaceExtension(module=NOTIFICATION, reason=100, bundle{support_packages})` 下发。
+
+**关键**：`WhitelistManager.musicWhitelist` 是硬编码列表（QQ/网易云/酷狗/汽水/B 站/微信…），
+**不含 `com.guga.music`**，App 也无法通过任何设置/接口把自己加进去。所以 Apollo 的 FGS 媒体通知永远不会被
+系统过滤 → 需要应用自己隐藏（第 7.2）。
+
+### 7.2 应用侧检测与隐藏（`PlayerService`）
+
+**检测**（`hideNotificationForNotiCenter()`）：
+- `Settings.Secure["vivo_widget_music_notification_center_switch"] == 1`（通知中心显示原子随身听开关）；
+- 且音源指向本应用：`Settings.Secure["MusicWidgetMix_MusicSource"] == packageName`
+  或 `Settings.System["music_widget_mix_play_pkg_key"] == packageName`。
+- 注册 `ContentObserver` 监听这三个 key，播放中开关/音源变化时即时切换通知样式。
+
+**隐藏方式**：Android 14+ 前台服务通知无法由 App 取消——设备 NMS（`NotificationManagerService` 反编译）
+的 `cancelNotificationWithTag` 对非系统调用带 `mustNotHaveFlags = 623680`（含 `FLAG_FOREGROUND_SERVICE`），
+`CancelNotificationRunnable` 遇到 `mFlagChecker` 失败后看 vivo 特判
+`VivoNotificationManagerServiceImpl.isSpeciallyAllowCancel(reason, uid)`——**只在
+`reason == 2 && isUidSystemUI(uid)` 时放行**，App 的 `nm.cancel()`（reason=8）一律被拦截。
+因此项目采用「把 FGS 通知降到最低存在感」：
+
+- 新建渠道 `player_silent`（`IMPORTANCE_MIN`，无角标、无震动、无声音、锁屏隐藏）；
+- `buildHiddenNotification()`：仅小图标 + contentIntent + deleteIntent + ongoing，**不带 MediaStyle /
+  歌名 / 操作按钮 / 大图**，通知栏只折叠为一条静默小行（不进状态栏）；
+- 播放中检测到接管 → `startForegroundCompat(hidden)` 切换；不再接管 → `startForegroundCompat(媒体通知)` 恢复；
+- 暂停/失焦退出前台时若处于接管态改用 `STOP_FOREGROUND_REMOVE`（控制面由原子随身听/锁屏媒体卡片承担）；
+- 静默占位被用户划掉（`repost`）时标记 `hiddenDismissed`，本轮前台阶段不再回贴；
+- 原子随身听卡片/媒体会话本身（`MediaSession`、`publishMetadata/PublishState`、歌词 extras）不受影响。
+
+**权衡**：无法做到“零通知”（FGS 必须带通知是平台硬约束，且 vivo 的白名单机制不覆盖第三方音源）；
+做到的是“不再出现与原子随身听重复的媒体卡片”，用户划掉静默占位后本轮播放期间彻底消失。
