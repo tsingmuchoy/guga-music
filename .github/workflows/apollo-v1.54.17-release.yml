@@ -1,0 +1,44 @@
+name: Publish verified Apollo v1.54.17
+on:
+  push:
+    branches: [release/apollo-v1.54.17]
+permissions:
+  contents: write
+  actions: read
+  pull-requests: read
+concurrency: apollo-v1.54.17-release
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify source and publish the signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERIFIED_TREE: 2ef6d11b55f1baaccd180a58f0e25971516e06d8
+          APK_SHA256: 4d140a79163a619e3fc18647b468b46f701e61169450b291819b4eebfc296866
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = tsingmuchoy/guga-music
+          target=$(gh pr view 24 --json state,mergeCommit --jq 'select(.state=="MERGED") | .mergeCommit.oid')
+          test -n "$target"
+          test "$(gh api "repos/$GH_REPO/git/commits/$target" --jq .tree.sha)" = "$VERIFIED_TREE"
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$target"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.54.16
+          test "$(gh api "repos/$GH_REPO/actions/runs/50218037917" --jq .conclusion)" = success
+          asset=guga-music-v1.54.17.apk
+          echo "$APK_SHA256  .release/$asset" | sha256sum -c -
+          if gh release view v1.54.17 >/dev/null 2>&1; then
+            echo 'v1.54.17 already exists; refusing to replace it'
+            exit 1
+          fi
+          gh release create v1.54.17 ".release/$asset" --draft --target "$target" --title "v1.54.17 · OriginOS 7 适配" --notes-file .release/notes.md
+          mkdir -p "$RUNNER_TEMP/verified"
+          gh release download v1.54.17 --pattern "$asset" --dir "$RUNNER_TEMP/verified"
+          cmp ".release/$asset" "$RUNNER_TEMP/verified/$asset"
+          gh release edit v1.54.17 --draft=false --latest
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.54.17
