@@ -133,9 +133,8 @@ export ANDROID_SDK=/path/to/android-sdk
 
 ### v1.51.0（2026-11-02，贡献：MC风月无边）
 
-- 📱 **vivo 原子随身听（Origin Player）适配**：新增导出媒体浏览器服务 `.VivoMusicBrowserService`，走小部件的「协作通道」而非通用兜底。支持传输控制（播停 / 上下曲 / 进度）、正在播放 / B站收藏 / 本地歌单三个列表的浏览与点播、循环模式切换；未做投屏与小部件收藏动作。协议来自对 `com.vivo.musicwidgetmix` 6.2.7.1 的静态逆向，完整契约见 [docs/vivo-protocol.md](docs/vivo-protocol.md)。军师已在他的 vivo 机型（V2339FA）上实测绑定成功；本机 vivo 实测仍待验证
-- 🔑 **应用列表（真机使用前必做一次）**：运行 `python tools/vivo-whitelist.py` 把本应用**追加**到小部件应用列表末尾（非 root，adb shell 权限即可；`--status` 查看、`--restore` 还原）。⚠️ 必须追加不要覆盖，否则 QQ音乐 / 网易云 / 波点音乐等会失效。
-  - 现状（2026-12-04）：脚本已用 Python 重写，行为对齐蓝河工具箱 7.4「原子随身听Max」——写 `Settings.System["musicwidget_list_pkg_type_key"]`（包名 JSON 数组）；早期版本写的是 `Settings.Secure["music_app_white_list"]`（带 isCooperate 的 JSON 对象数组）。真机实测：必须**先重启小部件再写入**（写入后重启会被小部件退出时复位名单），已验证追加/幂等/还原三条路径。详见 [docs/adb-shizuku-guide.md](docs/adb-shizuku-guide.md)
+- 📱 **vivo 原子随身听（Origin Player）适配**：新增导出媒体浏览器服务 `.VivoMusicBrowserService`，走小部件的「协作通道」而非通用兜底。支持传输控制（播停 / 上下曲 / 进度 / seek）、正在播放列表浏览与点播、循环模式双向同步、**歌词透传**（MediaSession extras → 面板歌词行）；未做投屏与小部件喜欢/收藏动作。协议契约见 [docs/vivo-protocol.md](docs/vivo-protocol.md)（已按 2026-12-18 提取的 Android 17 / 原子随身听 17.0.10.2 复核）
+- ⚙️ **音源启用（无需 adb）**：原子随身听 17.0.10.2 起支持在手机上自定义音源应用——打开「原子随身听 → 全部应用 → Apollo → 在原子随身听显示」即可。旧版靠 `tools/vivo-whitelist.py` 写 `Settings.System` / `Settings.Secure` 名单的做法已废弃并删除（新版名单由小部件自己的界面维护，不再需要 shell / adb）；权限 64/512/1024 能力位按新版 `EventType` 校准为 2463
 - 🏝️ **自绘悬浮岛与状态栏歌词未动**：本次只加 vivo 协作通道，App 自带的悬浮岛（仿原子岛样式）与状态栏歌词一行未改
 
 ### v1.49.6（2026-10-27）

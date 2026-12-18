@@ -152,11 +152,37 @@ public class PlayerService extends Service {
     private String sessionArtFetching;
     private AudioFocusRequest focusReq;
     private boolean focusHeld = false;
+    /** 是否正以 mediaPlayback 前台服务运行。Android 17 起不再常驻前台：
+     *  只有真正要播放（或加载待播）时才进入前台，暂停/结束/永久失焦时退出。 */
+    private boolean fgActive = false;
+    /** 临时失焦（AUDIOFOCUS_LOSS_TRANSIENT）后，GAIN 回来时是否自动续播 */
+    private boolean resumeOnFocusGain = false;
+    /** 是否处于 CAN_DUCK 临时压低音量状态 */
+    private boolean ducked = false;
 
+    /**
+     * 把播放服务拉起来（仅启动，不占前台）。
+     * <p>Android 17（API 37）后台音频强化：FGS 必须带 while-in-use 能力才能播放，而后台无可见界面时
+     * 既拿不到 WIU、{@code startForeground} 也可能抛 {@code ForegroundServiceStartNotAllowedException}。
+     * 因此这里不再无条件 {@code startForegroundService}：
+     * <ul>
+     *   <li>应用可见（有 started Activity）：普通 {@code startService}，真正开播时再 {@link #enterForeground()}；</li>
+     *   <li>后台（vivo 原子随身听等）：Android 16 及以前沿用旧行为拉起前台服务；Android 17+ 只记日志，
+     *       等用户操作（打开 App / 通知按钮 / 小部件点播）时由对应路径进入前台。</li>
+     * </ul>
+     */
     public static void ensureStarted(Context ctx) {
+        if (ctx == null) return;
         Intent it = new Intent(ctx, PlayerService.class);
-        // minSdk 27：startForegroundService 从 API 26 起可用，不再需要 startService 兜底
-        ctx.startForegroundService(it);
+        if (GugaApp.startedCount > 0) {
+            try { ctx.startService(it); return; } catch (Exception ignored) {}
+        }
+        if (Build.VERSION.SDK_INT < 37) {
+            // 旧系统：保留原逻辑（onStartCommand 里 5 秒内补 startForeground）
+            try { ctx.startForegroundService(it); } catch (Exception e) { Diag.log(ctx, "启动播放服务失败：" + e); }
+        } else {
+            Diag.log(ctx, "⏸ 后台不主动启动播放服务（Android 17 需应用可见或用户操作触发）");
+        }
     }
 
     @Override
@@ -194,7 +220,23 @@ public class PlayerService extends Service {
             if (restartPaused) {
                 restartPaused = false;
                 setPlaying(false);
+                // 音质重载时原本就是暂停态：切换完不占前台、也不自动续播
+                resumeOnFocusGain = false;
+                abandonFocus();
+                leaveForeground(false);
+            } else if (resumeOnFocusGain && !focusHeld) {
+                // 准备期间发生临时失焦：保持就绪暂停，等 GAIN 回来由 focusListener 自动续播
+                Diag.log(this, "⏸ 已就绪，等待音频焦点恢复后自动续播");
+                setPlaying(false);
+            } else if (!focusHeld && !requestFocus()) {
+                // 就绪但拿不到焦点（多为 Android 17 后台无 WIU 被拒）：保持就绪暂停，不占前台，
+                // 等焦点恢复（GAIN）后再决定是否续播
+                Diag.log(this, "⏸ 已就绪但未获得音频焦点，保持暂停");
+                resumeOnFocusGain = true;
+                setPlaying(false);
+                leaveForeground(false);
             } else {
+                resumeOnFocusGain = false;
                 m.start();
                 setPlaying(true);
             }
@@ -321,7 +363,9 @@ public class PlayerService extends Service {
         Lyrics.setEditListener(this::refreshVivoLyrics);
 
         createChannel();
-        startForegroundCompat(buildNotification("Apollo", "点一首歌开始听吧"));
+        // 注意：这里不再无条件 startForeground（旧版常驻「点一首歌开始听吧」通知）。
+        // Android 17 后台音频强化要求播放结束即退出前台、仅用户发起播放时进入前台；
+        // 真正开播由 startTrack()/toggle() 走 enterForeground()（见下方）。
         restoreState();
         if (current() != null) {
             updateNotification();
@@ -349,6 +393,9 @@ public class PlayerService extends Service {
             return new ArrayList<>(queue);
         }
     }
+
+    /** 当前是否处于 mediaPlayback 前台服务态（诊断/测试用） */
+    public boolean isForegroundActive() { return fgActive; }
 
     /** 媒体会话 token：供 vivo 原子随身听协作通道（VivoMusicBrowserService）取用。
      *  框架 MediaBrowser 是在 Binder 回调 onConnect(root, session, extras) 里拿到它的，
@@ -607,28 +654,56 @@ public class PlayerService extends Service {
             return;
         }
         if (!prepared) { startTrack(); return; }
+        if (playing) {
+            // 用户暂停：暂停输出、归还焦点、退出前台（detach 保留通知，锁屏/通知仍可继续控制）
+            pauseByUser();
+            return;
+        }
+        // 恢复播放：Android 17 起需要先能进入前台服务（WIU）并拿到音频焦点，两者失败都不假装在播
+        if (!enterForeground()) {
+            Diag.log(this, "▶ 恢复播放失败：无法进入前台播放服务（Android 17 后台限制）");
+            fireError("无法在后台恢复播放，请打开 Apollo 后再点播放");
+            return;
+        }
+        if (!requestFocus()) {
+            Diag.log(this, "▶ 恢复播放失败：未获得音频焦点（Android 17 后台限制）");
+            fireError("无法获取音频焦点，请打开 Apollo 后再点播放");
+            leaveForeground(false);
+            return;
+        }
+        resumeOnFocusGain = false;
         if (flacActive && flac != null) {
-            if (playing) { flac.pause(); setPlaying(false); persistPos(); }
-            else { requestFocus(); flac.play(); setPlaying(true); }
+            try { flac.play(); setPlaying(true); } catch (Exception ignored) {}
             updateNotification();
             return;
         }
         try {
-            if (mp.isPlaying()) {
-                mp.pause();
-                setPlaying(false);
-                persistPos();
-            } else {
-                requestFocus();
-                mp.start();
-                setPlaying(true);
-            }
+            mp.start();
+            setPlaying(true);
         } catch (IllegalStateException e) {
             // 播放器状态异常（常见于系统冻结/恢复后）：整首重建
             prepared = false;
             startTrack();
             return;
         }
+        updateNotification();
+    }
+
+    /** 用户主动暂停：暂停引擎、归还焦点、退出前台（保留通知以维持媒体控制面）。 */
+    private void pauseByUser() {
+        pauseEngine();
+        abandonFocus();
+        leaveForeground(false);
+    }
+
+    /** 暂停当前播放引擎并同步状态（不处理焦点/前台；由调用方决定是否退出前台）。 */
+    private void pauseEngine() {
+        try {
+            if (flacActive && flac != null) flac.pause();
+            else if (prepared) mp.pause();
+        } catch (Exception ignored) {}
+        setPlaying(false);
+        persistPos();
         updateNotification();
     }
 
@@ -642,7 +717,12 @@ public class PlayerService extends Service {
             index++;
             if (index >= queue.size()) {
                 if (manual) index = 0;
-                else { index = queue.size() - 1; setPlaying(false); updateNotification(); return; }
+                else {
+                    // 顺序播到最后一首结束：真正播完了，结束会话并退出前台（Android 17 要求）
+                    index = queue.size() - 1;
+                    finishPlayback();
+                    return;
+                }
             }
         }
         startTrack();
@@ -659,6 +739,21 @@ public class PlayerService extends Service {
     private void startTrack() {
         final Track t = current();
         if (t == null) return;
+        // 开播前置门槛（Android 17 后台音频强化）：先进入 mediaPlayback 前台服务、再拿音频焦点。
+        // 任一失败都不启动加载/解码，避免无 WIU 时 AudioTrack 被静音却显示「正在播放」的假状态。
+        if (!enterForeground()) {
+            Diag.log(this, "▶ 无法进入前台播放服务，取消播放（需应用可见或用户操作触发）");
+            fireError("无法在后台开始播放，请打开 Apollo 后再试");
+            setPlaying(false);
+            return;
+        }
+        if (!requestFocus()) {
+            Diag.log(this, "▶ 未获得音频焦点，取消播放（Android 17 后台播放限制）");
+            fireError("无法获取音频焦点，请打开 Apollo 后再试");
+            setPlaying(false);
+            leaveForeground(false);
+            return;
+        }
         final int token = ++playToken;
         prepared = false;
         preparing = true;
@@ -683,7 +778,6 @@ public class PlayerService extends Service {
         setPlaying(false);
         fireTrack(t);
         updateNotification();
-        requestFocus();
         persistState();
         armStall();
         resolveAndPlay(t, token, false);
@@ -867,7 +961,19 @@ public class PlayerService extends Service {
                     if (restartPaused) {
                         restartPaused = false;
                         setPlaying(false);
+                        resumeOnFocusGain = false;
+                        abandonFocus();
+                        leaveForeground(false);
+                    } else if (resumeOnFocusGain && !focusHeld) {
+                        Diag.log(PlayerService.this, "⏸ 软解已就绪，等待音频焦点恢复后自动续播");
+                        setPlaying(false);
+                    } else if (!focusHeld && !requestFocus()) {
+                        Diag.log(PlayerService.this, "⏸ 软解已就绪但未获得音频焦点，保持暂停");
+                        resumeOnFocusGain = true;
+                        setPlaying(false);
+                        leaveForeground(false);
                     } else {
+                        resumeOnFocusGain = false;
                         engBox[0].play();
                         setPlaying(true);
                     }
@@ -1230,8 +1336,8 @@ public class PlayerService extends Service {
             index = (index + 1) % queue.size();
             startTrack();
         } else {
-            setPlaying(false);
-            updateNotification();
+            // 不可恢复：结束这次播放会话（退出前台、归还焦点、移除通知）
+            finishPlayback();
         }
     }
 
@@ -1261,28 +1367,64 @@ public class PlayerService extends Service {
         for (Listener l : listeners) l.onError(msg);
     }
 
-    /** 焦点监听全局只用一个：失焦只暂停、绝不走 toggle（防状态翻转） */
+    /** 焦点监听全局只用一个：失焦只暂停、绝不走 toggle（防状态翻转）。
+     *  Android 17 后台音频强化下按类型区分处理：
+     *  <ul>
+     *    <li>{@code LOSS_TRANSIENT}：短暂被占（通知音/通话/导航播报等）——保持前台服务，暂停并记下
+     *        {@link #resumeOnFocusGain}，GAIN 回来自动续播；</li>
+     *    <li>{@code LOSS_TRANSIENT_CAN_DUCK}：允许压低音量继续播；</li>
+     *    <li>{@code LOSS}：永久失焦——结束播放并退出前台（官方建议此时停止 FGS 并结束会话）。</li>
+     *  </ul> */
     private final AudioManager.OnAudioFocusChangeListener focusListener = f -> {
         if (f == AudioManager.AUDIOFOCUS_GAIN) {
             focusHeld = true;
+            if (ducked) { ducked = false; try { mp.setVolume(1f, 1f); } catch (Exception ignored) {} }
             if (islandYield) Diag.log(this, "🫧 焦点回来了，悬浮岛恢复显示");
             islandYield = false;
             refreshIsland();
             refreshSbLyrics();
-        } else if (f == AudioManager.AUDIOFOCUS_LOSS || f == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            boolean wasHeld = focusHeld;
+            if (resumeOnFocusGain && prepared && !playing) {
+                // 临时失焦后恢复：先确保仍能处于前台播放服务（Android 17 无 WIU 不允许出声）
+                if (!enterForeground()) {
+                    Diag.log(this, "焦点恢复但无法进入前台播放服务，保持暂停");
+                    resumeOnFocusGain = false;
+                    return;
+                }
+                resumeOnFocusGain = false;
+                Diag.log(this, "焦点恢复，自动继续播放");
+                try {
+                    if (flacActive && flac != null) flac.play(); else mp.start();
+                    setPlaying(true);
+                    updateNotification();
+                } catch (Exception ignored) {}
+            }
+        } else if (f == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
             focusHeld = false;
+            if (!islandYield) Diag.log(this, "🫧 焦点短暂被占，悬浮岛让行隐藏（保持前台，等恢复自动续播）");
+            islandYield = true;
+            refreshIsland();
+            refreshSbLyrics();
+            if (playing) {
+                pauseEngine();
+                resumeOnFocusGain = true;
+            } else if (preparing) {
+                resumeOnFocusGain = true;   // 准备期间临时失焦：就绪后先不自动播，等 GAIN
+            }
+        } else if (f == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            try { mp.setVolume(0.2f, 0.2f); ducked = true; } catch (Exception ignored) {}
+        } else if (f == AudioManager.AUDIOFOCUS_LOSS) {
+            focusHeld = false;
+            resumeOnFocusGain = false;
             if (!islandYield) Diag.log(this, "🫧 焦点被其他应用占用，悬浮岛让行隐藏");
             islandYield = true;
             refreshIsland();
             refreshSbLyrics();
-            if (playing && wasHeld) {
-                Diag.log(this, "焦点被抢，自动暂停");
-                try { if (flacActive && flac != null) flac.pause(); else mp.pause(); } catch (Exception ignored) {}
-                setPlaying(false);
-                persistPos();
-                updateNotification();
+            if (playing) {
+                Diag.log(this, "焦点被别的应用永久抢走，自动暂停并退出前台");
+                pauseEngine();
             }
+            try { if (session != null) session.setActive(false); } catch (Exception ignored) {}
+            leaveForeground(false);
         }
     };
 
@@ -1299,13 +1441,15 @@ public class PlayerService extends Service {
 
     /** 只用同一个焦点请求对象、且持有焦点时绝不重复申请
      *  （旧版每次播放都新建请求，vivo 会把旧请求当成"别的App"通知失焦，
-     *   导致程序自己暂停自己——日志里的连环"焦点被抢"就是这么来的） */
-    private void requestFocus() {
-        if (audioMgr == null || focusHeld) return;
+     *   导致程序自己暂停自己——日志里的连环"焦点被抢"就是这么来的）。
+     *  Android 17 后台音频强化下，无 WIU 时 {@code requestAudioFocus} 返回
+     *  {@code AUDIOFOCUS_REQUEST_FAILED}：这里如实返回 false 并记诊断，不再静默当成功。 */
+    private boolean requestFocus() {
+        if (audioMgr == null) return false;
+        if (focusHeld) return true;
         try {
-            int r;
             ensureFocusRequest();
-            r = audioMgr.requestAudioFocus(focusReq);
+            int r = audioMgr.requestAudioFocus(focusReq);
             if (r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                 focusHeld = true;
                 if (islandYield) {
@@ -1313,8 +1457,22 @@ public class PlayerService extends Service {
                     refreshIsland();
                     refreshSbLyrics();
                 }
+                return true;
             }
+            Diag.log(this, "🎧 音频焦点申请被拒（result=" + r + "）——后台播放受限（Android 17 需前台/用户操作触发）");
+        } catch (Exception e) {
+            Diag.log(this, "🎧 音频焦点申请异常：" + e);
+        }
+        return false;
+    }
+
+    /** 归还音频焦点并清除自动续播意图。 */
+    private void abandonFocus() {
+        resumeOnFocusGain = false;
+        try {
+            if (focusReq != null && audioMgr != null) audioMgr.abandonAudioFocusRequest(focusReq);
         } catch (Exception ignored) {}
+        focusHeld = false;
     }
 
     // ---- vivo 原子随身听（com.vivo.musicwidgetmix）协作通道协议 ----
@@ -1326,25 +1484,27 @@ public class PlayerService extends Service {
     private static final String VIVO_KEY_LOOP_MODE = "vivomusicmix.media.metadata.LOOP_MODE";
     private static final String VIVO_KEY_SUPPORT_EVENT = "vivomusicmix.media.metadata.support_event";
     private static final String VIVO_KEY_CAST_STATE = "vivomusicmix.media.metadata.cast_state";
-    /** vivo 能力位（support_event）。jadx 逆向 VivoMusicWidgetMix 6.2.7.1 的结论：
+    /** vivo 能力位（support_event）。按 VivoMusicWidgetMix 17.0.10.2（Android 17）反编译的
+     *  {@code MusicData.EventType} 与消费点核对：
      *  <ul>
-     *    <li>1|2|4 基础传输、16 seek、8 进度/章节、64 锁屏、32 碰传 —— 基础能力。</li>
-     *    <li>128 循环模式按钮：e5.w0.l0() 存进 w0.s，onClick(iv_loop_mode) 作为
-     *        onLoopModeIconClicked 的参数。循环按钮只依赖这一位，与列表位无关。</li>
-     *    <li>256 / 512 / 1024 是三个"列表图标" iv_list_current / _favorite / _local
-     *        的 enable 位（w0.v/w/x）——注意不是循环模式图标，之前注释写错过。</li>
-     *    <li>列表 Tab 显隐：MusicListTabView.I() 里
-     *        if (c(512) || c(EVENT_TYPE_LIST_LOCAL=1024)) 显示完整 Tab 栏（正在播放/收藏/下载）；
-     *        两者都不置位则 setVisibility(8) 隐藏 Tab 栏、ViewPager 只留"正在播放"列表 ——
-     *        这正是网易云那种"只有播放列表"的效果。</li>
-     *    <li>2048 高版本协作。</li>
+     *    <li>1 PLAY_CONTROL / 2 MUSIC_INFO / 4 MUSIC_IMAGE：基础传输、歌名歌手、封面；</li>
+     *    <li>8 MUSIC_LRC：面板歌词行（{@code h1.f(pkg)} 控制 {@code mLrcTv} 显隐）；</li>
+     *    <li>16 SEEK_POSITION：拖动进度；</li>
+     *    <li>32 MUSIC_TAG：音质/标签（未提供）；</li>
+     *    <li>64 FAVORITE：喜欢按钮（{@code MusicControlPanelView.isFavoriteEnable()} 与
+     *        {@code MusicController} 下发的 setRating）。本项目无收藏能力，且 API 36+ 的
+     *        {@code onSetRating} 参数类型从 RatingCompat 变为 android.media.Rating、未覆写，
+     *        所以<b>不声明这一位</b>（否则点喜欢无反应）；</li>
+     *    <li>128 LOOP_MODE：循环模式按钮（顺序/单曲/随机）；</li>
+     *    <li>256 / 512 / 1024：列表图标与 Tab（正在播放/收藏/下载）；</li>
+     *    <li>2048 PLAY_INDEX：当前播放序号。</li>
      *  </ul>
-     *  对不在硬编码名单里的包名（本应用），b1.a(包名) 走 default 分支返回我们发布的值。
-     *  取 2527（0x9DF）= 网易云高版本硬编码值：含 128/256 等基础能力（循环按钮与当前列表
-     *  图标照常可用），但清掉 512 与 1024 → 隐藏收藏/下载 Tab。此前取 4095（全开）会让
-     *  两个空 Tab 一直显示。未实现的投屏/收藏仍由 cast_state=0 与忽略未知 customAction 兜底。
+     *  取 2463（0x99F = 1|2|4|8|16|128|256|2048）：循环按钮、歌词行、当前列表可用；
+     *  不含 64 → 喜欢按钮置灰不假装可收藏；不含 512/1024 → 隐藏收藏/下载 Tab。
+     *  旧值 2527 是照抄网易云高版本硬编码（含 64）；按 17.0.10.2 校准后改为 2463。
+     *  对不在硬编码名单里的包名（本应用），{@code h1.a(包名)} 走 default 分支返回我们发布的值。
      */
-    private static final long VIVO_SUPPORT_EVENT = 2527L;
+    private static final long VIVO_SUPPORT_EVENT = 2463L;
 
     // ---- 原子随身听：歌词下发 ----
     // 为什么走 MediaSession.setExtras：外部媒体面板与小部件通信只有两条路——MediaBrowserService
@@ -2230,13 +2390,20 @@ public class PlayerService extends Service {
         return b.build();
     }
 
-    private void postNotification() {
+    /** 当前曲目对应的控制通知（未播放时用引导文案）。
+     *  通知栏标题/副标题跟播放页同一口径：匹配到歌词显示原歌名/歌手，未命中或字幕兜底显示视频标题/UP主 */
+    private Notification currentNotification() {
         Track t = current();
-        // 通知栏标题/副标题跟播放页同一口径：匹配到歌词显示原歌名/歌手，未命中或字幕兜底显示视频标题/UP主
-        Notification n = t == null ? buildNotification("Apollo", "点一首歌开始听吧")
+        return t == null ? buildNotification("Apollo", "点一首歌开始听吧")
                 : buildNotification(Lyrics.displayName(this, t), Lyrics.displayArtist(this, t));
+    }
+
+    private void postNotification() {
+        // 不在前台播放服务态就不主动贴通知：避免 App 刚打开、或已结束播放后残留一条
+        // 无法被系统当作媒体通知管理的常驻通知（Android 17 起前台服务只在播放期间存在）
+        if (!fgActive) return;
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        nm.notify(NID, n);
+        nm.notify(NID, currentNotification());
     }
 
     private void updateNotification() {
@@ -2263,8 +2430,52 @@ public class PlayerService extends Service {
         }
     }
 
+    /** 进入 mediaPlayback 前台服务。仅应在应用可见或用户操作触发的路径上调用
+     *  （Android 17 起后台无 WIU 时 {@code startForeground} 可能抛异常）。
+     *  @return false 表示当前不允许进入前台（调用方应放弃本次播放并提示，不可静默继续） */
+    private boolean enterForeground() {
+        try { if (session != null) session.setActive(true); } catch (Exception ignored) {}
+        if (fgActive) return true;
+        try {
+            startForegroundCompat(currentNotification());
+            fgActive = true;
+            Diag.log(this, "⏫ 进入前台播放服务（mediaPlayback）");
+            return true;
+        } catch (Exception e) {
+            Diag.log(this, "⏫ 进入前台播放服务失败：" + e);
+            return false;
+        }
+    }
+
+    /** 退出前台服务。removeNotification=true 时移除通知（播放真正结束）；
+     *  false 时 detach 保留通知（用户暂停/短暂失焦后仍可从通知或锁屏继续控制）。 */
+    private void leaveForeground(boolean removeNotification) {
+        if (!fgActive) return;
+        try {
+            stopForeground(removeNotification ? STOP_FOREGROUND_REMOVE : STOP_FOREGROUND_DETACH);
+        } catch (Exception ignored) {}
+        fgActive = false;
+        Diag.log(this, removeNotification ? "⏬ 退出前台播放服务并移除通知" : "⏬ 退出前台播放服务（保留通知）");
+    }
+
+    /** 播放真正结束（顺序播完最后一首 / 不可恢复错误）：结束会话、归还焦点、退出前台并移除通知。
+     *  Android 17 官方建议：播放结束后停止 FGS 并结束媒体会话，等用户明确恢复时再重新启动。
+     *  这里不主动 stopSelf：前台界面（迷你播放条/播放页）仍持有本服务引用，保留普通后台服务
+     *  让用户能再点播放；应用退到后台后系统会按后台服务策略回收，期间无前台服务、无通知、无声。 */
+    private void finishPlayback() {
+        setPlaying(false);
+        abandonFocus();
+        try { if (session != null) session.setActive(false); } catch (Exception ignored) {}
+        leaveForeground(true);
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        // Android 16 及以前：后台可能通过 startForegroundService 拉起，系统要求 5 秒内进前台
+        // （Android 17+ 的 ensureStarted 在后台不再走 FGS 启动，这条不会命中）
+        if (!fgActive && Build.VERSION.SDK_INT < 37 && GugaApp.startedCount == 0) {
+            enterForeground();
+        }
         if (intent != null && intent.getAction() != null) {
             switch (intent.getAction()) {
                 case "repost":
@@ -2312,13 +2523,8 @@ public class PlayerService extends Service {
         vivoLrcText = "";
         vivoLrcIdx = -2;
         // 归还音频焦点：进程还活着时系统不会自动回收，别的音乐 App 会一直拿不到焦点
-        try {
-            if (focusHeld && audioMgr != null) {
-                // minSdk 27：AudioFocusRequest 恒可用
-                if (focusReq != null) audioMgr.abandonAudioFocusRequest(focusReq);
-                focusHeld = false;
-            }
-        } catch (Exception ignored) {}
+        try { abandonFocus(); } catch (Exception ignored) {}
+        fgActive = false;
         // 系统活跃播放回调里持有本 Service，销毁时必须注销
         try {
             if (playbackCb != null && audioMgr != null) {

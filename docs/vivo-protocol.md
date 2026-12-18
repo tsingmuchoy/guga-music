@@ -1,18 +1,20 @@
 # vivo 原子随身听适配协议
 
-> 协议结论来自对 `com.vivo.musicwidgetmix` 6.2.7.1 的静态逆向（jadx / dexdump / aapt），
-> 最初由 MC风月无边 整理并随 v1.51.0 采纳。改协议相关代码前请先读本文件。
-> 本文档只描述**当前项目实际实现**与已确认的协议要点；未实现的能力单独列出。
+> 协议结论来自对 `com.vivo.musicwidgetmix` 的静态逆向：
+> 6.2.7.1（最初由 MC风月无边 整理，随 v1.51.0 采纳）与 **17.0.10.2（Android 17，2026-12-18 复核）**。
+> 改协议相关代码前请先读本文件。本文档只描述**当前项目实际实现**与已确认的协议要点；未实现的能力单独列出。
 
 ## 1. 小部件如何挑控制器
 
-小部件 APK `com.vivo.musicwidgetmix` 按**包名**挑控制器：
+小部件 APK `com.vivo.musicwidgetmix` 按**包名**挑控制器（17.0.10.2 的 `f3.a()`，与旧版一致）：
 
-- 命中内置硬编码名单的 → 走各家专属 SDK（QQ音乐 / 网易云等）；
+- 命中内置硬编码名单的 → 走各家专属 SDK（QQ音乐 / 网易云 / 酷狗 / 汽水 等）；
 - 名单外、但声明了 `com.vivo.musicwidgetmix.support.service` action 的导出服务 →
-  被 `queryIntentServices(Intent(ACTION), GET_META_DATA)` 扫到、加入 `custom_insert_music_white_list`
-  → 路由到**协作控制器**（内部类 `c0`，日志名 `CooperateController`），即深度协作通道；
-- 其余 → 通用兜底控制器（`o0`）。
+  被 `queryIntentServices(Intent(ACTION), GET_META_DATA)` 扫到、加入
+  `Settings.Secure["custom_insert_music_white_list"]`（`MainApplication.K0`）
+  → 路由到**协作控制器**（`c0`，日志名 `CooperateController`），即深度协作通道；
+- 其次命中 vivo 框架支持名单（`framework_support_list`）→ `o0`；
+- 其余 → 通用兜底控制器（`b3`）。
 
 本项目的接入点：
 
@@ -20,52 +22,42 @@
 | --- | --- |
 | `src/AndroidManifest.xml` 的 `.VivoMusicBrowserService` | 双 action + `exported=true` + `CATEGORY_DEFAULT`，供小部件发现 |
 | `VivoMusicBrowserService` | 框架 `MediaBrowserService`：根节点、列表条目、分页、点播解析、队列刷新 |
-| `PlayerService` | 会话协议：自定义 metadata、循环模式、错误回执、能力帧 |
+| `PlayerService` | 会话协议：自定义 metadata、循环模式、错误回执、歌词 extras、能力帧 |
 
-## 2. 应用列表（应用名单）
+## 2. 音源准入与启用（Android 17 / 原子随身听 17.0.10.2）
 
-小部件靠 vivo 框架的 `TrackState:` 回调把「谁在放歌」转给自己，再经
-`AppUtils.Z(ctx, 包名)` 判定是否为准入音源。逆向确认的判定来源：
+从 17.0.10.2 起小部件提供「自定义音源应用」界面，用户可直接在手机上启用本应用，
+**不再需要 adb / Shizuku 写入任何 settings 字符串**。旧版依赖的
+`tools/vivo-whitelist.py` 与 `docs/adb-shizuku-guide.md` 已删除（需要时见 git 历史）。
 
-```
-名单 = Settings.Secure["music_app_white_list"]（vivo 云控下发的 JSON 对象数组）
-     ∪ APK 内写死的 13 个 framework_support_list 包名
-若上面为空 → 退回 s4.m0.a().d()：widget APK 内硬编码的 61 个音乐/听书 App
-```
+操作路径（手机界面中文文案）：
 
-不在名单里 → 小部件收不到播放事件 → 不建控制器 → 协作服务不被绑定。
-注意：声明 `support.service` 只决定「已在名单里时走 c0 还是 o0」，**不是准入本身**。
+> 原子随身听 → 全部应用 → Apollo → 打开「在原子随身听显示」
 
-### 2.1 当前脚本行为（2026-12-04，蓝河工具箱同款）
+对应实现（17.0.10.2 反编译）：
 
-`tools/vivo-whitelist.py` 按用户要求改为完全照搬蓝河工具箱 7.4「原子随身听Max」：
+- **应用列表**：`AllAppActivity` 用 `MusicListUtils.q(ctx)`（在线白名单且已安装）+
+  `MusicListUtils.h(ctx)`（桌面有启动图标的全部应用）拼出「推荐应用 / 全部应用」；
+  Apollo 有 LAUNCHER Activity，会出现在「全部应用」里。
+- **开关写入**：`AppDetailActivity` 的 `show_in_player_switch` →
+  `AppDetailSettingsManager.K(ctx, pkg, true)` 写
+  `content://com.vivo.musicwidgetmix.settings/app/<pkg>` 的 `show_in_player=1`（并写 `touched`）。
+  该 provider 为小部件私有（需 `READ/WRITE_PERMISSION`），shell 无权限直接读写。
+- **默认值**：未写过时 `AppDetailSettingsManager.m()` → `h()` → `d.d0(ctx, pkg)`
+  （在线白名单 `MusicListUtils.s()`）。
+- **播放回调准入**（`MainApplication` 的 AudioPlayback 回调）：
+  `if (zD0 || zO0)` 才把该包加入播放列表并触发 `SourceChangeEvent`，其中
+  `zD0 = d.d0(ctx, pkg)`（在线白名单）、`zO0 = d.o0(ctx, pkg)`（→ `AppDetailSettingsManager.m`）。
+  不满足时日志 `onCallback BLOCKED (not whitelist & showInPlayer off)`：不建控制器、不绑协作服务。
 
-```
-写 Settings.System["musicwidget_list_pkg_type_key"] = JSON 包名字符串数组
-```
+结论：`com.guga.music` 不在 vivo 在线白名单，必须由用户在上面路径打开「在原子随身听显示」；
+`support.service` 声明只负责在准入通过后把控制器路由到 `c0`。
+`Settings.System["musicwidget_list_pkg_type_key"]` 是「收藏/常用音源列表」（由小部件 UI 自己维护），
+**不是准入条件**；且 `MusicListUtils.n()` 会用 `show_in_player` 过滤该列表。
 
-- 蓝河逆向（`defpackage.pi1` case0）：读该 key → JSONArray 反序列化 → 勾选包名
-  `contains` 去重后 append → `settings put system` 写回；原值备份、支持恢复。
-- 小部件侧（`MusicListUtils.d/e`）：`u2.K` → `Settings.System.getString()` → Gson `List<String>`；
-  `u2.J0` → `Settings.System.putString()`。该 key 是**收藏/常用音乐 App 列表**，
-  与上面 `AppUtils.Z` 读的 `music_app_white_list`（Secure key）是**两个不同的 key**。
-- 真机实测关键点：必须**先重启小部件再写入**。写入后再 `force-stop` 会被小部件退出时
-  复位名单，刚写的包名被清掉。脚本已按此顺序实现，并验证了追加/幂等/还原三条路径。
-
-```bash
-python tools/vivo-whitelist.py            # 追加包名 + 重启（自动备份原值）
-python tools/vivo-whitelist.py --status   # 查看当前名单与备份（只读）
-python tools/vivo-whitelist.py --restore  # 写回备份原值 + 重启
-```
-
-> ⚠️ **待验证点**：按逆向，`AppUtils.Z` 准入读的是 Secure 的 `music_app_white_list`，
-> 脚本现在只写 System 的 type key。只写这个 key 是否足以让小部件绑定本应用，尚未定论。
-> 若实测小部件仍不出现本应用，需补写 Secure key（见 git 历史旧版脚本）或继续逆向蓝河的准入步骤。
-
-必须「追加」不要「覆盖」：无论写哪个 key，都要先读原值、把本应用追加到末尾，
-否则 QQ音乐 / 网易云 / 波点音乐（`cn.wenyu.bodian`）等会从列表消失。
-
-安装/连接/script 用法详见 [adb-shizuku-guide.md](adb-shizuku-guide.md)。
+> 真机现状（2026-12-18，vivo V2339FA / Android 17 / 17.0.10.2）：
+> `Settings.Secure["custom_insert_music_white_list"]` 已包含 `com.guga.music`（服务被扫到）；
+> `musicwidget_list_pkg_type_key` 不含本应用；`show_in_player` 需按上面路径在手机上开启。
 
 ## 3. 必须守住的协议细节（改错就静默失效）
 
@@ -81,66 +73,70 @@ python tools/vivo-whitelist.py --restore  # 写回备份原值 + 重启
   `subscribe(parentId, options)`，options 带 `vivomusicmix_key_media_page`（页码，0 起）。
 - **条目字段**：mediaId = `<列表id>:<序号>`，title = 曲名，subtitle = 歌手；最后一条的
   description extras 带 `vivomusicmix_key_has_more`(boolean) / `vivomusicmix_key_media_page`(int)。
-  当前项目只在「正在播放」返回真实条目，收藏/本地返回空列表（数据层隐藏 Tab 内容，但保留 Tab 图标避免置灰）。
-- **点播**：`playFromMediaId(mediaId, extras)`，extras 里 `vivomusicmix_key_list` 指明来源列表；
-  `VivoMusicBrowserService.playMediaId()` 用 mediaId 前缀 + 序号定位，并与 `key_list` 交叉校验。
-- **循环模式**：小部件 `sendCustomAction` 下发 `vivomusicmix.media.action.PLAY_MODE`，
-  `vivomusicmix.media.metadata.LOOP_MODE` = 1/2/3（顺序/单曲/随机）；本项目内部 0/1/2，故 **+1 换算**。
+  当前项目只在「正在播放」返回真实条目，收藏/本地返回空列表（数据层隐藏内容，但保留 Tab 图标避免置灰）。
+- **点播**：`playFromMediaId(mediaId, extras)`（对应平台 `MediaSession.Callback.onPlayFromMediaId`），
+  extras 里 `vivomusicmix_key_list` 指明来源列表；`VivoMusicBrowserService.playMediaId()`
+  用 mediaId 前缀 + 序号定位，并与 `key_list` 交叉校验。
+- **循环模式**：小部件 `c0.N()` 点一下按 `1→2→3→1` 切换，经
+  `sendCustomAction("vivomusicmix.media.action.PLAY_MODE", bundle)` 下发，
+  bundle 以 **int** 放 `vivomusicmix.media.metadata.LOOP_MODE`（1 顺序 / 2 单曲 / 3 随机）。
+  本项目内部 0/1/2，故 **+1 换算**；`onCustomAction` 读同一 key 的 int 后 `setMode(mode - 1)`。
+  反向（App→小部件）：`publishMetadata()` 以 **long** 写同名 key，`setMode()` 后重发 metadata
+  触发 `c0.m0()`（用 `MediaMetadataCompat.n()` = `getLong` 读取）→ `LoopModeChangeEvent`。
   注意方向：平台 `MediaSession.Callback` **没有** `onSessionEvent`（只有 `MediaController.Callback` 有），
   请求侧一律 `onCustomAction`；回执侧（App→小部件）才用 `MediaSession.sendSessionEvent`。
-- **能力位** `vivomusicmix.media.metadata.support_event` 必须含 128/256/512/1024，
-  只填基础传输 23 会让循环按钮、列表入口置灰。本项目取 **2527**（网易云高版本硬编码值），
-  含 128/256 保住循环按钮与当前列表图标，清掉 512/1024 隐藏收藏/下载 Tab。详见下节。
+- **能力位** `vivomusicmix.media.metadata.support_event`：取值见第 4 节。本项目取 **2463**，
+  保住循环按钮 / 歌词行 / 当前列表图标，清掉喜欢（64）与收藏/下载 Tab 位（512/1024）。
 - **当前曲目 mediaId**：`publishMetadata` 写 `MediaMetadata.METADATA_KEY_MEDIA_ID =
   vivomusicmix_current_list:<序号>`，与列表项 mediaId 同口径——小部件靠它对比
-  `song.getMusicId()` 与 `d0.O0()` 来决定播放列表里哪一项高亮。
+  `song.getMusicId()` 与当前曲目，决定列表高亮与歌词归属。
 - **错误回执**：平台 `MediaBrowserService.Result` 无 `sendError`，改用会话事件
   `vivomusicmix.session.event.error`，bundle 带 `key_action` + `error_code`（505=未登录，201=其它）；
-  小部件 `c0$b.j()` 先比对 event 名再从 bundle 取 `key_action` 分发。
+  小部件 `c0$b.j()` 先比对 event 名再从 bundle 取 `key_action` 分发。17.0.10.2 的 `c0.n0()`
+  只识别 `vivomusicmix.media.action.PLAY_MODE` / `FAVORITE` / `GET_LIST` 三种。
 - **平台 `MediaMetadata` 允许自定义 key**（只对系统已知 key 做类型校验），vivo 私有字段可直接 put。
 - **列表刷新**：框架只在订阅那一刻回调一次 `onLoadChildren`，队列变化必须主动
   `notifyChildrenChanged(parentId)`，否则小部件首次订阅拿到的空列表会一直留着。
 - `onGetRoot` 的 `BrowserRoot` extras **不被读取**（`c0.onConnected()` 只取 session token）。
 - `sendSessionEvent` 在本协议里只用于错误回执；正常模式同步靠 `onMetadataChanged`。
 
-## 4. 能力位真机逆向（2026-11-19，6.2.7.1 反汇编）
+## 4. 能力位（support_event）——按 17.0.10.2 校准
 
-完整链路：
+17.0.10.2 的 `MusicData.EventType` 定义（`h1.c(x, bit)` 即 `(x & bit) == bit`）：
 
-```
-我们 MediaMetadata.getLong("...support_event")
-  → c0.l0() / o.W() 写入 c3.a（supportEvents，构造器默认 0）
-  → MusicWidgetMixService.I0() → getSupportEvent()
-  → b1.a(包名)：本应用不在硬编码名单，走 default 分支返回 getSupportEvent()
-  → e5/w0.l0() 用 b1.c(值, 位) 判按钮 enable
-```
-
-各位含义（`b1.c(x, bit)` 即 `(x & bit) == bit`）：
-
-| 位 | 值 | 作用 |
+| 位 | 值 | 含义 |
 | --- | --- | --- |
-| 1\|2\|4 | 7 | 基础传输 |
-| 8 | 8 | 进度/章节 |
-| 16 | 16 | seek |
-| 32 | 32 | 碰传 |
-| 64 | 64 | 锁屏能力 |
-| **128** | **128** | **循环模式按钮**（`w0.s`） |
-| **256** | **256** | **列表图标 i**：`iv_list_current` |
-| **512** | **512** | **列表图标 j**：`iv_list_favorite` + Tab 显示 |
-| **1024** | **1024** | **列表图标 k**：`iv_list_local` + Tab 显示 |
-| 2048 | 2048 | 高版本协作能力 |
+| PLAY_CONTROL | 1 | 播放/暂停/上下首 |
+| MUSIC_INFO | 2 | 曲名/歌手信息 |
+| MUSIC_IMAGE | 4 | 封面 |
+| MUSIC_LRC | 8 | 歌词行（`h1.f(pkg)` 控制 `MusicPlayPanel.mLrcTv` 显隐） |
+| SEEK_POSITION | 16 | 拖动进度 |
+| MUSIC_TAG | 32 | 音质/标签 |
+| FAVORITE | 64 | 喜欢按钮（`MusicControlPanelView.isFavoriteEnable()`、`o8.k1.s0()` 的 favorite 位） |
+| LOOP_MODE | 128 | 循环模式按钮 |
+| LIST_CURRENT | 256 | 当前播放列表图标 |
+| LIST_FAVORITE | 512 | 收藏列表图标 + Tab 栏显示条件之一 |
+| LIST_LOCAL | 1024 | 本地列表图标 + Tab 栏显示条件之一 |
+| PLAY_INDEX | 2048 | 播放序号 |
+| PRE_DISABLE / NEXT_DISABLE | 4096 / 8192 | 上/下一首禁用态 |
 
-> 纠正早期误判：256/512/1024 是列表图标（当前/收藏/下载），不是循环模式图标；
-> 循环按钮是独立的 `iv_loop_mode`，只依赖 128，清掉 512/1024 不影响循环模式。
+`MusicListTabView.I()` / `FlipMusicListTabView`：`if (c(512) || c(1024))` 显示完整 Tab 栏，
+否则隐藏 Tab、ViewPager 只留「正在播放」。对不在硬编码名单里的包名，`h1.a(pkg)` 走 default
+返回我们发布的 support_event。
 
-`MusicListTabView.I()`：`if (c(512) || c(1024))` 显示完整 Tab 栏，否则隐藏 Tab、
-ViewPager 只留「正在播放」单列表。本项目取 2527 即为此效果。
+**本项目取 `2463`（0x99F = 1|2|4|8|16|128|256|2048）**：
 
-## 5. 歌词透传（逆向结论已有，当前未实现）
+- 含 128/256/2048 → 循环按钮、当前列表、序号可用；
+- 含 8 → 面板歌词行显示；
+- **不含 64** → 喜欢按钮置灰：本项目无收藏能力，且 API 36+ 的 `onSetRating` 参数类型变化未覆写，
+  旧值 2527 含 64 会出现「点了没反应」的喜欢按钮（2527 是照抄网易云高版本硬编码）；
+- 不含 512/1024 → 隐藏收藏/下载 Tab（数据层也返回空列表）。
+
+## 5. 歌词透传（已实现）
 
 小部件协作控制器 `c0` 覆写 `MediaControllerCompat.Callback.onExtrasChanged(Bundle)`，
 读我们 MediaSession 的 extras，命中 action 就交给它自己的 LRC 解析器（`lrc/e.java`，
-按 `split("\n")` 分行、时间戳 `[mm:ss.xx]`）：
+支持 `[mm:ss.xx]` 两位百分秒，项目 `Lyrics.toLrc` 输出同格式）：
 
 | key | 值 | 说明 |
 | --- | --- | --- |
@@ -148,34 +144,45 @@ ViewPager 只留「正在播放」单列表。本项目取 2527 即为此效果�
 | `vivomusicmix.extra.key.lyric` | `[00:12.34]第一行\n...` | 标准 LRC 全文，2 位百分秒 |
 | `vivomusicmix.extra.key.meidia_id` | 与 metadata MEDIA_ID 同口径 | 官方拼作 `meidia` |
 
-链路：`c0.onExtrasChanged` → `MusicWidgetMixService.onEvent(LrcUpdateEvent)` →
-`EVENT_LRC_PATH_CHANGED`（bundle 带 `lrcPath` + `musicId`）→ `d0.L0()` 严格比对
-`f17443q == f17433g` 才交给面板 → `lrcHelper.j(pkg, false, lrc, musicId)` 解析并按进度滚动。
+17.0.10.2 的 `c0$b.c(Bundle)` 读取上述三个 key，派发 `LrcUpdateEvent(lyric, musicId)`；
+`LrcUpdateEvent` 的 musicId 必须与当前 metadata 的 `MEDIA_ID` 一致才交给面板显示。
+项目实现位于 `PlayerService`（`loadVivoLyrics` / `setVivoLyrics` / `publishVivoLyrics` /
+`tickVivoLyrics` / `republishVivoLyrics`）：
 
-两个静默失效的坑（若日后实现需规避）：
-1. `MediaSessionRecord.setExtras()` 只在 Bundle **内容变化**时回调客户端 → 重推需带每次不同的帧序号。
-2. 小部件 `onConnected()` 只注册回调、**不主动 `getExtras()`** → 连接后需补推缓存歌词。
+- 走 `MediaSession.setExtras(Bundle)`；每秒 `tickVivoLyrics` 只在新行变化时下发，帧序号
+  `vivomusicmix.extra.key.seq` 每次递增（框架只在 Bundle 内容有差异时才回调 `onExtrasChanged`）；
+- 项目额外写的 `current_lyric` / `current_index` / `seq` 17.0.10.2 已不读取（无害）；
+- 小部件连接时 `c0.q0()` 会尝试从 metadata 的 description extras 同步歌词，但 support 库
+  `MediaMetadataCompat.g()` 只把 `BT_FOLDER_TYPE` / `DOWNLOAD_STATUS` 复制进 description extras，
+  故这条「连接瞬间同步」路径无法喂数据；本项目改为在 `onGetRoot` 里 `republishVivoLyrics()`
+  补推，之后由 `onExtrasChanged` 持续接收（实测面板会在下一行变化时显示歌词）。
 
 显示位置：带歌词的 `layout_island_music` / `music_card_layout_lrc` 分别服务**系统状态栏原子岛**
-（仅白名单 App）与**桌面小组件展开面板 / 锁屏卡片**；折叠态卡片不显示歌词，属 vivo 设计。
-
-**当前状态**：本项目尚未实现歌词透传（上述代码未接入），`MediaSession.setExtras()` 未使用。
+与**桌面小组件展开面板 / 锁屏卡片**；折叠态卡片不显示歌词，属 vivo 设计。
 
 ## 6. 现状与边界
 
-**已实现**：小部件发现、传输控制（播/停/上下曲/进度）、正在播放列表（收藏/本地返回空）、
-点播、循环模式、队列变化 `notifyChildrenChanged`、能力帧首发、当前曲目高亮、错误回执。
+**已实现**：小部件发现与准入（用户界面开启）、传输控制（播/停/上下曲/进度/seek）、
+正在播放列表（收藏/本地返回空）、点播、循环模式双向同步、队列变化 `notifyChildrenChanged`、
+能力帧首发、当前曲目高亮、错误回执（505 未登录）、歌词透传。
 
 **未实现**：
-- 歌词透传（`MediaSession.setExtras()`，见第 5 节）；
+- 喜欢/收藏动作（`onSetRating` 在 API 36+ 参数类型变化，刻意不覆写，能力位 64 已清）；
 - 投屏（`cast_state` 恒为 0）；
-- 本地收藏（`onCustomAction` 只认 PLAY_MODE，其余忽略，不会假装成功）；
-- 歌单同步（`GET_LIST` 目前只在未登录时回执 505）；
-- 收藏/本地列表内容（返回空列表，Tab 保留但无内容）。
+- 本地收藏与歌单同步（`onCustomAction` 只认 PLAY_MODE，其余忽略，不会假装成功）；
+- 收藏/本地列表内容（返回空列表，Tab 隐藏）。
+
+**Android 17 后台音频强化注意事项（2026-12-18）**：
+- 从 App 内点播（应用可见）→ `PlayerService.enterForeground()` 以 `mediaPlayback` FGS 启动并申请焦点，
+  正常出声；播放/暂停/结束会按官方建议进入/退出前台。
+- 从小部件/锁屏的播放请求（App 在后台、没有可见 Activity）可能因 while-in-use 限制被系统拒绝进入前台
+  或拒绝音频焦点：此时 `PlayerService` 会记录诊断并提示「请打开 Apollo 后再试」，而不是继续显示假播放态。
+  该路径是否能被系统判定为用户触发，需真机实测确认。
 
 **暴露面**：与标准媒体浏览器服务一致——可浏览歌单标题、可控制播放；不暴露文件、账号凭证等。
 
-**验证状态**：军师在 vivo V2339FA / Android 16 / 原子随身听 6.2.7.1 上早期实测绑定成功
-（`dumpsys activity services com.guga.music` 出现 `cp:com.vivo.musicwidgetmix CR CAPS ...`、
-`Settings.Secure["MusicWidgetMix_MusicSource"]` 变为 `com.guga.music`、会话 `state=PLAYING(3)`）。
-2026-12-04 对应用列表脚本做了真机验证（追加/幂等/还原通过），但改脚本后小部件是否重新绑定尚未复测。
+**验证状态**：
+- 军师在 vivo V2339FA / Android 16 / 原子随身听 6.2.7.1 上实测绑定成功；
+- 2026-12-18 在 V2339FA / Android 17 / 原子随身听 17.0.10.2 上重新提取 APK 逆向复核：
+  `support.service` 被发现、`custom_insert_music_white_list` 含 `com.guga.music`，协议 key 与
+  `c0` 消费点一致；设备上 `show_in_player` 尚未在界面开启，小部件尚未绑定本应用（需按第 2 节操作后复测）。

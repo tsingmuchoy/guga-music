@@ -23,6 +23,11 @@ import java.util.List;
  * {@code custom_insert_music_white_list}，从而路由到协作控制器 CooperateController（c0）——
  * 即深度协作通道，而不是通用兜底控制器。
  *
+ * <p>准入（17.0.10.2 / Android 17 复核）：声明 service 只能让本应用被扫到加入 custom 名单，
+ * 真正准入门槛是「在线音源白名单」或「用户开启在原子随身听显示（show_in_player）」二选一。
+ * 后者由用户在手机界面操作：「原子随身听 → 全部应用 → Apollo → 在原子随身听显示」，
+ * 由小部件自己的 AppDetailActivity 写入，无需 adb / shell 写任何 settings 字符串。
+ *
  * <p>协作控制器实际用到的接口（按逆向结论实现，改动前请先看 docs/vivo-protocol.md）：
  * <ul>
  *   <li>连接：{@code onGetRoot} 必须返回非 null；会话 token 通过 {@link #setSessionToken} 下发——
@@ -99,7 +104,10 @@ public class VivoMusicBrowserService extends MediaBrowserService {
             if (ps != null) t = ps.getSessionToken();
         }
         if (t == null) {
-            if (tokenRetry < 40) { // 最多等约 20 秒
+            // Android 17 起后台不能无 WIU 启动前台播放服务：应用不在可见态时不再反复尝试拉起，
+            // 等用户打开 App 后 PlayerService 建立会话会通过 onSessionReady 立即补发 token。
+            boolean canTryStart = GugaApp.startedCount > 0 || android.os.Build.VERSION.SDK_INT < 37;
+            if (canTryStart && tokenRetry < 40) { // 最多等约 20 秒
                 tokenRetry++;
                 try {
                     PlayerService.ensureStarted(this);
