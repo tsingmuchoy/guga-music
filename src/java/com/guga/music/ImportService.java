@@ -34,8 +34,8 @@ public static volatile String stageText = "";
 public static volatile String errorText = "";
 public static volatile boolean blockedAbort;
 private static volatile boolean cancelFlag;
-private static PlaylistImport.Detected jobUse;
-private static String jobBrute;
+private static volatile PlaylistImport.Detected jobUse;
+private static volatile String jobBrute;
 
 public interface Listener { void onProgress(); void onFinish(); }
 public static volatile Listener listener;
@@ -45,12 +45,20 @@ private static final int NID = 4202;
 private final Handler main = new Handler(Looper.getMainLooper());
 
 public static void startJob(Context ctx, PlaylistImport.Detected use, String brute) {
+// 已有一个导入任务在跑：不要覆写它的任务参数，也不要把它的取消标记清掉
+if (state == ST_RUNNING) return;
 jobUse = use;
 jobBrute = brute;
 cancelFlag = false;
 Intent it = new Intent(ctx, ImportService.class);
 // minSdk 27：startForegroundService 从 API 26 起就有，不再需要 startService 兜底
-ctx.startForegroundService(it);
+try {
+    ctx.startForegroundService(it);
+} catch (Exception e) {
+    // 个别系统时机（活动尚未可见等）拒绝前台服务启动：退化为普通 Service，
+    // 若普通启动也被拒则向上抛出，由调用方给用户失败提示，而不是直接崩掉
+    ctx.startService(it);
+}
 }
 
 public static void cancel() { cancelFlag = true; }
@@ -68,8 +76,13 @@ new NotificationChannel(CH, "歌单导入", NotificationManager.IMPORTANCE_LOW))
 
 @Override public int onStartCommand(Intent it, int flags, int startId) {
 if (it != null && "cancel".equals(it.getAction())) { cancelFlag = true; return START_NOT_STICKY; }
+if (state == ST_RUNNING) {
+    // 运行中再次被拉起：仍需调用 startForeground 满足系统时限，但通知要保留当前进度，
+    // 不能覆盖成「正在准备…」，也不能重新开始任务
+    startForegroundCompat(buildNotif("歌单导入", stageText, progressDone, progressTotal, true));
+    return START_NOT_STICKY;
+}
 startForegroundCompat(buildNotif("歌单导入", "正在准备…", 0, 0, true));
-if (state == ST_RUNNING) return START_NOT_STICKY;
 state = ST_RUNNING;
 errorText = "";
 blockedAbort = false;

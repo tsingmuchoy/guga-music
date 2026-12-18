@@ -83,6 +83,8 @@ public class VivoMusicBrowserService extends MediaBrowserService {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private int tokenRetry = 0;
+    private Runnable tokenRetryTask;
+    private volatile boolean destroyed = false;
     private volatile boolean favLoading = false;
     private final Object favLock = new Object();   // 多个 Binder 线程可能同时订阅收藏列表
 
@@ -111,7 +113,13 @@ public class VivoMusicBrowserService extends MediaBrowserService {
 
     @Override
     public void onDestroy() {
+        destroyed = true;
         inst = null;
+        // 清掉未执行的重试任务：否则已销毁的 Service 仍被 Handler 引用，还会继续拉起播放服务
+        if (tokenRetryTask != null) {
+            main.removeCallbacks(tokenRetryTask);
+            tokenRetryTask = null;
+        }
         super.onDestroy();
     }
 
@@ -123,6 +131,7 @@ public class VivoMusicBrowserService extends MediaBrowserService {
      * 所以 token 必须尽早就绪（PlayerService 会在会话建立时立刻调 {@link #onSessionReady}）。
      */
     private void publishToken(MediaSession.Token ready) {
+        if (destroyed) return;
         MediaSession.Token t = ready;
         if (t == null) {
             PlayerService ps = PlayerService.get();
@@ -132,17 +141,26 @@ public class VivoMusicBrowserService extends MediaBrowserService {
             // 小部件先于播放服务连接时，尽量把 PlayerService 拉起来拿 token。
             // Android 17 起 ensureStarted 在后台只起普通 Service（不进前台、不贴通知、不出声），
             // 系统若拒绝会抛异常被吞掉，等用户打开 App 后 onSessionReady 再补发 token。
-            if (tokenRetry < 40) { // 最多等约 20 秒
+            // 同一时刻只保留一条重试链，避免每次 onGetRoot 都叠加 20 秒的定时重试。
+            if (tokenRetry < 40 && tokenRetryTask == null) {
                 tokenRetry++;
                 try {
                     PlayerService.ensureStarted(this);
                 } catch (Exception ignored) {
                 }
-                main.postDelayed(new Runnable() {
-                    @Override public void run() { publishToken(null); }
-                }, 500);
+                tokenRetryTask = new Runnable() {
+                    @Override public void run() {
+                        tokenRetryTask = null;
+                        publishToken(null);
+                    }
+                };
+                main.postDelayed(tokenRetryTask, 500);
             }
             return;
+        }
+        if (tokenRetryTask != null) {
+            main.removeCallbacks(tokenRetryTask);
+            tokenRetryTask = null;
         }
         try {
             // 平台的 setSessionToken 只能设一次，重复调会抛 IllegalStateException

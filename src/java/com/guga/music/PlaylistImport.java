@@ -163,6 +163,7 @@ HttpURLConnection c = null;
 try {
 c = (HttpURLConnection) new URL(url).openConnection();
 c.setConnectTimeout(8000); c.setReadTimeout(12000);
+c.setInstanceFollowRedirects(false);
 c.setRequestMethod("POST"); c.setDoOutput(true);
 c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
 if (referer != null) c.setRequestProperty("Referer", referer);
@@ -172,11 +173,7 @@ c.setRequestProperty("Content-Length", String.valueOf(payload.length));
 OutputStream os = c.getOutputStream(); os.write(payload); os.close();
 if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
 InputStream in = c.getInputStream();
-ByteArrayOutputStream bos = new ByteArrayOutputStream();
-byte[] buf = new byte[8192]; int n;
-while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-in.close();
-return new String(bos.toByteArray(), "UTF-8");
+try { return NetBody.readUtf8(in, 8 * 1024 * 1024); } finally { in.close(); }
 } finally { if (c != null) c.disconnect(); }
 }
 
@@ -270,7 +267,8 @@ out.platform = "qq";
 try {
 long dissid = Long.parseLong(id);
 int begin = 0;
-while (out.tracks.size() < 500) {
+int pages = 0;
+while (out.tracks.size() < 500 && pages++ < 20) {
 JSONObject param = new JSONObject();
 param.put("disstid", dissid); param.put("onlysonglist", 0);
 param.put("song_begin", begin); param.put("song_num", 500);
@@ -290,13 +288,16 @@ out.title = di == null ? "QQ歌单" : di.optString("title", "QQ歌单");
 }
 JSONArray sl = data.optJSONArray("songlist");
 if (sl == null || sl.length() == 0) break;
+int added = 0;
 for (int i = 0; i < sl.length(); i++) {
 JSONObject s = sl.optJSONObject(i);
 if (s == null) continue;
 String name = s.optString("name", "");
 if (name.isEmpty()) { out.skipped++; continue; }
 out.tracks.add(new Src(name, joinArtists(s.optJSONArray("singer"), null), s.optInt("interval", 0)));
+added++;
 }
+if (added == 0) break; // 整页无效数据：防接口重复返回同一页时死循环
 begin += sl.length();
 if (sl.length() < 500) break;
 }
@@ -334,13 +335,14 @@ JSONObject idata = info.optJSONObject("data");
 out.title = idata == null? "酷狗歌单": idata.optString("specialname", "酷狗歌单");
 int total = idata == null? 0: idata.optInt("songcount", 0);
 int page = 1;
-while (out.tracks.size() < 500) {
+while (out.tracks.size() < 500 && page <= 30) {
 JSONObject r = new JSONObject(httpGet(
 "https://mobilecdn.kugou.com/api/v3/special/song?specialid=" + id + "&page=" + page + "&pagesize=100&version=9108",
 "https://www.kugou.com/"));
 JSONObject data = r.optJSONObject("data");
 JSONArray arr = data == null? null: data.optJSONArray("info");
 if (arr == null || arr.length() == 0) break;
+int added = 0;
 for (int i = 0; i < arr.length(); i++) {
 JSONObject s = arr.optJSONObject(i);
 if (s == null) continue;
@@ -350,7 +352,9 @@ int sep = fn.indexOf(" - ");
 if (sep > 0) { artist = fn.substring(0, sep).trim(); name = fn.substring(sep + 3).trim();}
 if (name.isEmpty()) { out.skipped++; continue;}
 out.tracks.add(new Src(name, artist, s.optInt("duration", 0)));
+added++;
 }
+if (added == 0) break; // 整页无效数据：防分页接口重复返回时死循环
 if (total > 0 && out.tracks.size() >= total) break;
 if (arr.length() < 100) break;
 page++;
@@ -364,7 +368,7 @@ Parsed out = new Parsed();
 out.platform = "kuwo";
 out.title = "酷我歌单";
 int pn = 0;
-while (out.tracks.size() < 500) {
+while (out.tracks.size() < 500 && pn < 30) {
 JSONObject r = new JSONObject(httpGet(
 "https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid=" + id + "&pn=" + pn + "&rn=100&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=1&newver=1",
 "https://www.kuwo.cn/"));
@@ -374,13 +378,16 @@ if (!t.isEmpty()) out.title = t;
 }
 JSONArray ml = r.optJSONArray("musiclist");
 if (ml == null || ml.length() == 0) break;
+int added = 0;
 for (int i = 0; i < ml.length(); i++) {
 JSONObject s = ml.optJSONObject(i);
 if (s == null) continue;
 String name = s.optString("name", "");
 if (name.isEmpty()) { out.skipped++; continue;}
 out.tracks.add(new Src(name, s.optString("artist", ""), s.optInt("duration", 0)));
+added++;
 }
+if (added == 0) break; // 整页无效数据：防分页接口重复返回时死循环
 int total = r.optInt("total", 0);
 if (total > 0 && out.tracks.size() >= total) break;
 if (ml.length() < 100) break;
@@ -396,15 +403,12 @@ HttpURLConnection c = null;
 try {
 c = (HttpURLConnection) new URL(url).openConnection();
 c.setConnectTimeout(8000); c.setReadTimeout(12000);
+c.setInstanceFollowRedirects(false);
 c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36");
 c.setRequestProperty("plat", "h5");
 if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
 InputStream in = c.getInputStream();
-ByteArrayOutputStream bos = new ByteArrayOutputStream();
-byte[] buf = new byte[8192]; int n;
-while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-in.close();
-return new String(bos.toByteArray(), "UTF-8");
+try { return NetBody.readUtf8(in, 8 * 1024 * 1024); } finally { in.close(); }
 } finally { if (c != null) c.disconnect(); }
 }
 
@@ -470,6 +474,9 @@ if (shareUrl == null || shareUrl.isEmpty()) throw new Exception("汽水需要完
 String page = shareUrl;
 String fin = resolveFinalUrl(shareUrl);
 if (fin != null && !fin.isEmpty() && fin.contains("playlist_id=")) page = fin;
+// 片段（#...）不参与服务端路由：拼 __loader 前先去掉，否则参数会被拼进 fragment 导致拿不到 JSON
+int hash = page.indexOf('#');
+if (hash >= 0) page = page.substring(0, hash);
 String api = page + (page.contains("?") ? "&" : "?") + "__loader=playlist_page&__ssrDirect=true";
 JSONObject root;
 try { root = parseQishuiObject(httpGet(api, "https://music.douyin.com/")); }

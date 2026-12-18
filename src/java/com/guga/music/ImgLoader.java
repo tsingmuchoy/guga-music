@@ -130,13 +130,19 @@ public class ImgLoader {
         });
     }
 
+    private static final int MAX_IMAGE_BYTES = 16 * 1024 * 1024;
+
     /** 取图并按 1024px 边长按 2 的幂采样解码：列表小图与 720 唱片都够清晰，
      *  又不会让超大封面原图在解码瞬间占几十 MB 触发 OOM。响应先读进内存才能二次解析边界。 */
     private static Bitmap fetchScaled(String url) {
         HttpURLConnection c = null;
         InputStream in = null;
         try {
-            c = (HttpURLConnection) new URL(url).openConnection();
+            // 只允许 http(s)：拒绝 file/content 等其它 scheme（网络数据驱动 URL 不得读本地）
+            java.net.URL u = new URL(url);
+            String proto = u.getProtocol() == null ? "" : u.getProtocol().toLowerCase(java.util.Locale.ROOT);
+            if (!"http".equals(proto) && !"https".equals(proto)) return null;
+            c = (HttpURLConnection) u.openConnection();
             c.setConnectTimeout(10000);
             c.setReadTimeout(10000);
             c.setRequestProperty("User-Agent", "Mozilla/5.0");
@@ -144,8 +150,14 @@ public class ImgLoader {
             in = c.getInputStream();
             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
             byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            int n, total = 0;
+            // read 返回 0 不代表 EOF（非阻塞流可能返回 0），必须用 -1 判结束
+            while ((n = in.read(buf)) != -1) {
+                if (n == 0) continue;
+                total += n;
+                if (total > MAX_IMAGE_BYTES) return null;   // 限制响应体，防超大图 OOM
+                bos.write(buf, 0, n);
+            }
             byte[] data = bos.toByteArray();
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inJustDecodeBounds = true;

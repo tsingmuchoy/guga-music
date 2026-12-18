@@ -226,7 +226,7 @@ public class PlayerService extends Service {
             try {
                 android.content.SharedPreferences ps = getSharedPreferences("player_state", MODE_PRIVATE);
                 Track cur = current();
-                if (cur != null && cur.bvid.equals(ps.getString("pos_bvid", ""))) {
+                if (cur != null && cur.bvid != null && cur.bvid.equals(ps.getString("pos_bvid", ""))) {
                     int pos = ps.getInt("pos", 0);
                     if (pos > 3000 && pos < m.getDuration()) m.seekTo(pos);
                 }
@@ -254,8 +254,16 @@ public class PlayerService extends Service {
                 leaveForeground(false);
             } else {
                 resumeOnFocusGain = false;
-                m.start();
-                setPlaying(true);
+                try {
+                    m.start();
+                    setPlaying(true);
+                } catch (Exception e) {
+                    // 异常状态下强行 start 会抛 IllegalStateException：不能让异常逃出回调导致进程崩溃
+                    Diag.log(this, "✖ 就绪后启动失败：" + e);
+                    prepared = false;
+                    preparing = false;
+                    setPlaying(false);
+                }
             }
             // 世代健康取证：记下本世代 prepare 成功时刻与（续播 seek 后的）进度基线，
             // 供 OnError 判别紧随其后的 -38 是不是上一世代的延迟报错
@@ -590,6 +598,7 @@ public class PlayerService extends Service {
         try { return prepared ? mp.getDuration() : 0; } catch (Exception e) { return 0; }
     }
     public void seekTo(int ms) {
+        if (ms < 0) ms = 0;
         // seekTo 可能异步完成：用目标位置立即更新面板，而不是读到跳转前的进度。
         if (flacActive && flac != null) {
             flac.seekTo(ms); publishState();
@@ -617,10 +626,10 @@ public class PlayerService extends Service {
         // 不能让它看到 clear() 之后、addAll() 之前的半空状态
         synchronized (queue) {
             queue.clear();
-            queue.addAll(tracks);
+            for (Track t : tracks) if (t != null) queue.add(t);
             queueDirty = true;
             // 起始下标也在锁内算：锁外读 size 时队列可能正被另一路 playQueue 重建
-            index = Math.max(0, Math.min(start, queue.size() - 1));
+            index = queue.isEmpty() ? -1 : Math.max(0, Math.min(start, queue.size() - 1));
         }
         startTrack();
         // 整份队列被替换（不只是切歌），显式通知一次；fireTrack 也会通知，两处都留着更保险
@@ -726,30 +735,39 @@ public class PlayerService extends Service {
     }
 
     public void next(boolean manual) {
-        if (queue.isEmpty()) return;
-        if (getMode() == MODE_SHUFFLE && queue.size() > 1) {
-            int n;
-            do { n = random.nextInt(queue.size()); } while (n == index);
-            index = n;
-        } else {
-            index++;
-            if (index >= queue.size()) {
-                if (manual) index = 0;
-                else {
-                    // 顺序播到最后一首结束：真正播完了，结束会话并退出前台（Android 17 要求）
-                    index = queue.size() - 1;
-                    finishPlayback();
-                    return;
+        final int mode = getMode();
+        boolean finish = false;
+        synchronized (queue) {
+            int size = queue.size();
+            if (size == 0) return;
+            if (mode == MODE_SHUFFLE && size > 1) {
+                int n;
+                do { n = random.nextInt(size); } while (n == index);
+                index = n;
+            } else {
+                index++;
+                if (index >= size) {
+                    if (manual) {
+                        index = 0;
+                    } else {
+                        // 顺序播到最后一首结束：真正播完了，结束会话并退出前台（Android 17 要求）
+                        index = size - 1;
+                        finish = true;
+                    }
                 }
             }
         }
+        if (finish) { finishPlayback(); return; }
         startTrack();
     }
 
     public void prev() {
-        if (queue.isEmpty()) return;
         if (getPosition() > 3000) { seekTo(0); return; }
-        index = (index - 1 + queue.size()) % queue.size();
+        synchronized (queue) {
+            if (queue.isEmpty()) return;
+            if (index < 0 || index >= queue.size()) index = 0;
+            else index = (index - 1 + queue.size()) % queue.size();
+        }
         startTrack();
     }
 
@@ -843,6 +861,12 @@ public class PlayerService extends Service {
         api.playUrl(t, activeTier, new BiliApi.Cb<String[]>() {
             @Override public void onOk(String[] urls) {
                 if (token != playToken || seq != fetchSeq) return;
+                if (urls == null || urls.length == 0 || urls[0] == null || urls[0].isEmpty()) {
+                    // 取址返回结构异常（如缺播放直链）：走正常失败链，别在 TeeDataSource/Uri.parse 处 NPE
+                    preparing = false;
+                    onPlayError("没拿到有效的播放地址");
+                    return;
+                }
                 Diag.log(PlayerService.this, "🔗 取址完成（" + ((System.currentTimeMillis() - fetchStart) + 500) / 1000 + " 秒）");
                 backupUrl = urls.length > 1 ? urls[1] : null;
                 lastPlayUrl = urls[0];
@@ -966,7 +990,7 @@ public class PlayerService extends Service {
                     try {
                         android.content.SharedPreferences ps = getSharedPreferences("player_state", MODE_PRIVATE);
                         Track cur = current();
-                        if (cur != null && cur.bvid.equals(ps.getString("pos_bvid", ""))) {
+                        if (cur != null && cur.bvid != null && cur.bvid.equals(ps.getString("pos_bvid", ""))) {
                             int pos = ps.getInt("pos", 0);
                             if (pos > 3000 && (durationMs <= 0 || pos < durationMs)) engBox[0].seekTo(pos);
                         }
@@ -1350,11 +1374,19 @@ public class PlayerService extends Service {
         fireError(msg);
         Diag.log(this, "✖ 播放失败：" + msg);
         failStreak++;
-        if (failStreak < queue.size() && queue.size() > 1) {
-            index = (index + 1) % queue.size();
+        boolean skip = false;
+        synchronized (queue) {
+            int size = queue.size();
+            if (failStreak < size && size > 1) {
+                index = (index + 1) % size;
+                skip = true;
+            }
+        }
+        if (skip) {
             startTrack();
         } else {
             // 不可恢复：结束这次播放会话（退出前台、归还焦点、移除通知）
+            failStreak = 0;
             finishPlayback();
         }
     }
@@ -1585,7 +1617,10 @@ public class PlayerService extends Service {
                 }
                 @Override public void onSkipToNext() { next(true); }
                 @Override public void onSkipToPrevious() { prev(); }
-                @Override public void onSeekTo(long pos) { seekTo((int) Math.max(0, pos)); }
+                @Override public void onSeekTo(long pos) {
+                    // 先按 long 范围夹紧再转 int，避免超大位置强转溢出成负数
+                    seekTo((int) Math.min(Integer.MAX_VALUE, Math.max(0L, pos)));
+                }
                 @Override public void onStop() { if (playing) toggle(); }
                 // 原子随身听在它的浏览列表里点歌：mediaId 形如 vivomusicmix_current_list:12，
                 // extras 里 vivomusicmix_key_list 也是这个列表 id（真机逆向确认）。
@@ -1743,7 +1778,7 @@ public class PlayerService extends Service {
 
     private void refreshVivoLyrics(String bvid, Lyrics.Result replacement) {
         Track t = current();
-        if (t == null || !bvid.equals(t.bvid)) return;
+        if (t == null || bvid == null || !bvid.equals(t.bvid)) return;
         ++vivoLrcLoadSequence;
         vivoLrcLoadingBvid = null;
         if (replacement != null) {
@@ -1789,8 +1824,9 @@ public class PlayerService extends Service {
             Bundle b = new Bundle();
             b.putString(VIVO_KEY_LRC_ACTION, VIVO_LRC_ACTION_CHANGE);
             b.putString(VIVO_KEY_LRC_TEXT, lines == null ? "" : vivoLrcText);
-            b.putString(VIVO_KEY_LRC_CURRENT, vivoLrcIdx < 0 ? "" : lines.get(vivoLrcIdx).text);
-            b.putInt(VIVO_KEY_LRC_INDEX, vivoLrcIdx);
+            boolean validIdx = lines != null && vivoLrcIdx >= 0 && vivoLrcIdx < lines.size();
+            b.putString(VIVO_KEY_LRC_CURRENT, validIdx ? lines.get(vivoLrcIdx).text : "");
+            b.putInt(VIVO_KEY_LRC_INDEX, validIdx ? vivoLrcIdx : -1);
             // 与 metadata 的 MEDIA_ID 同口径：面板靠它确认"这份歌词属于当前这首歌"
             b.putString(VIVO_KEY_LRC_ID, VivoMusicBrowserService.LIST_CURRENT + ":" + Math.max(0, index));
             // 帧序号必须每次变：框架只在 Bundle 内容有差异时才回调 onExtrasChanged
@@ -1828,9 +1864,16 @@ public class PlayerService extends Service {
         if (t.cover != null && !t.cover.isEmpty()) {
             ImgLoader.loadBitmap(t.cover, b -> {
                 Track cur = current();
-                if (b == null || cur == null || !bv.equals(cur.bvid) || sessionArtAlbum) return;
+                boolean stale = b == null || cur == null || !bv.equals(cur.bvid);
+                if (stale) {
+                    // 加载失败/已切歌：释放“正在抓取”标记，否则 ensureSessionArt 会永远跳过重试
+                    if (bv.equals(sessionArtFetching)) sessionArtFetching = null;
+                    return;
+                }
+                if (sessionArtAlbum) return;
                 sessionArt = scaleArt(b);
                 sessionArtBvid = bv;
+                if (bv.equals(sessionArtFetching)) sessionArtFetching = null;
                 publishMetadata();
                 updateNotification();
             });
@@ -2309,7 +2352,9 @@ public class PlayerService extends Service {
                 try { sbWm.updateViewLayout(sbView, lp); } catch (Exception ignored) {}
             }
             Track curT = current();
-            int idx = Lyrics.indexAt(sbLines, getPosition() - (curT != null ? Lyrics.offsetOf(this, curT.bvid) : 0));
+            // sbLines 属于 sbBvid：切歌后新歌词未到前不要拿旧歌词配新歌进度算下标
+            if (curT == null || curT.bvid == null || !curT.bvid.equals(sbBvid)) return;
+            int idx = Lyrics.indexAt(sbLines, getPosition() - Lyrics.offsetOf(this, curT.bvid));
             if (idx != sbIdx) {
                 sbIdx = idx;
                 sbView.setText(idx >= 0 ? sbLines.get(idx).text : "");
@@ -2321,11 +2366,13 @@ public class PlayerService extends Service {
     private void applySbStyle() {
         if (sbView == null) return;
         android.content.SharedPreferences sp2 = getSharedPreferences("player", MODE_PRIVATE);
-        sbView.setTextSize(sp2.getInt("sb_font_sp", 13));
+        // 偏好值可能来自旧版本/异常写入：全部夹到合法区间，避免字号过大、alpha 溢出串色
+        int fontSp = Math.max(8, Math.min(48, sp2.getInt("sb_font_sp", 13)));
+        sbView.setTextSize(fontSp);
         int col = sp2.getBoolean("sb_follow", true) ? lastCoverColor
                 : sp2.getInt("sb_color", 0xFF00E676);
         sbView.setTextColor(col);
-        int bgA = sp2.getInt("sb_bg_alpha", 0);
+        int bgA = Math.max(0, Math.min(100, sp2.getInt("sb_bg_alpha", 0)));
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
         bg.setColor(android.graphics.Color.argb(bgA * 255 / 100, 0, 0, 0));
         bg.setCornerRadius(999f);
@@ -2334,7 +2381,9 @@ public class PlayerService extends Service {
 
     private int sbWantY() {
         float d = getResources().getDisplayMetrics().density;
-        int yOff = (int) (getSharedPreferences("player", MODE_PRIVATE).getInt("sb_y_off", 0) * d);
+        int yOffDp = Math.max(-200, Math.min(200,
+                getSharedPreferences("player", MODE_PRIVATE).getInt("sb_y_off", 0)));
+        int yOff = (int) (yOffDp * d);
         return sbBaseY() + (islandShown ? (int) (40 * d) : 0) + yOff;
     }
 
@@ -2357,8 +2406,9 @@ public class PlayerService extends Service {
         // minSdk 27：TYPE_PHONE 从 API 26 起就不允许普通应用用了，恒走 OVERLAY
         int type = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
         android.content.SharedPreferences sp3 = getSharedPreferences("player", MODE_PRIVATE);
-        int sbW = (int) (getResources().getDisplayMetrics().widthPixels
-                * sp3.getInt("sb_width", 100) / 100.0);
+        int widthPct = Math.max(20, Math.min(100, sp3.getInt("sb_width", 100)));
+        int xOffDp = Math.max(-200, Math.min(200, sp3.getInt("sb_x_off", 0)));
+        int sbW = (int) (getResources().getDisplayMetrics().widthPixels * widthPct / 100.0);
         android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(
                 sbW,
                 android.view.WindowManager.LayoutParams.WRAP_CONTENT,
@@ -2370,7 +2420,7 @@ public class PlayerService extends Service {
                 android.graphics.PixelFormat.TRANSLUCENT);
         lp.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
         lp.y = sbWantY();
-        lp.x = (int) (sp3.getInt("sb_x_off", 0) * getResources().getDisplayMetrics().density);
+        lp.x = (int) (xOffDp * getResources().getDisplayMetrics().density);
         if (Build.VERSION.SDK_INT >= 30) {
             lp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         }
@@ -2596,6 +2646,7 @@ public class PlayerService extends Service {
      *  这里不主动 stopSelf：前台界面（迷你播放条/播放页）仍持有本服务引用，保留普通后台服务
      *  让用户能再点播放；应用退到后台后系统会按后台服务策略回收，期间无前台服务、无通知、无声。 */
     private void finishPlayback() {
+        failStreak = 0;
         setPlaying(false);
         abandonFocus();
         try { if (session != null) session.setActive(false); } catch (Exception ignored) {}
