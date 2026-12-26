@@ -1,0 +1,45 @@
+name: Stage Apollo 1.55.0 release notes
+on:
+  push:
+    branches: [release/apollo-v1.55.0]
+    paths: [.github/workflows/apollo-v1.55.0-draft.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Stage private draft only after main passes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: 273dfd7726689a3a0cc45cc1544948afc72ed18a
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = tsingmuchoy/guga-music
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.54.17
+          for run in 51988768461 51988994465; do
+            test "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .conclusion)" = success
+          done
+          test "$(gh api "repos/$GH_REPO/actions/runs/51988768461" --jq .head_sha)" = "$TARGET"
+          if gh release view v1.55.0 >/dev/null 2>&1; then exit 1; fi
+          cat > notes.md <<'NOTES'
+          ### 播放与歌单
+          - 播放页顶部增加「播放工具」。随机模式整轮洗牌，上一首按实际收听历史回退。长按歌曲可以插播、编辑歌曲信息或选择分 P。
+          - 新增定时关闭、下一首预加载、智能歌单、年度概览、横屏控制、均衡器与动态压缩。音效支持取决于设备。
+          - 非计费网络下的 AAC 连播可选无缝衔接或 2 秒、5 秒交叉淡化。默认关闭，需启用预加载。其他格式走原播放流程。
+          - 收藏夹分批加载，点击页码可搜索。增加视频评论和专辑匹配。
+          
+          ### 歌词与个人数据
+          - 长按歌词可微调单行时间、保存和切换版本、制作分享卡片。候选歌词可点行试听当前音频。新增桌面歌词组件。
+          - 播放工具内可导出和合并歌单、历史、统计、歌词校准、队列和设置。备份是明文 JSON，不含登录凭证，请妥善保管。
+          
+          ### 验证范围
+          - [PR #25](https://github.com/tsingmuchoy/guga-music/pull/25) · [Android 8.1 / 13 主分支回归](https://github.com/tsingmuchoy/guga-music/actions/runs/51988768461)
+          - 实机连续播放、在线接口、备份迁移和 OriginOS 专用组件仍待更多验证。
+          NOTES
+          gh release create v1.55.0 --draft --target "$TARGET" --title 'v1.55.0 · 播放衔接、歌词与歌单升级' --notes-file notes.md
+          gh release view v1.55.0 --json isDraft,url,targetCommitish
