@@ -12,6 +12,9 @@ public final class LyricWidget extends AppWidgetProvider {
         if(title.equals(name) && line.equals(words)) return;
         title=name==null?"Apollo":name;
         line=words==null?"":words;
+        refresh(c);
+    }
+    static void refresh(Context c) {
         try {
             AppWidgetManager m=AppWidgetManager.getInstance(c);
             int[] ids=m.getAppWidgetIds(new ComponentName(c,LyricWidget.class));
@@ -20,6 +23,11 @@ public final class LyricWidget extends AppWidgetProvider {
     }
     private static void draw(Context c,AppWidgetManager m,int[] ids) {
         RemoteViews views=new RemoteViews(c.getPackageName(),R.layout.apollo_lyrics);
+        ThemeUtil.Def theme=ThemeUtil.effective(c);
+        Context styled=new android.view.ContextThemeWrapper(c,theme.styleRes);
+        views.setInt(R.id.lyricWidget,"setBackgroundColor",theme.surface);
+        views.setTextColor(R.id.widgetSong,ThemeUtil.color(styled,R.attr.gAccent));
+        views.setTextColor(R.id.widgetLine,ThemeUtil.color(styled,R.attr.gTextPri));
         views.setTextViewText(R.id.widgetSong,title);
         views.setTextViewText(R.id.widgetLine,line);
         Intent intent=new Intent(c,PlayerService.get()==null?MainActivity.class:PlayerActivity.class);

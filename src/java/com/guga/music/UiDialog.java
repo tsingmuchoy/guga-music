@@ -9,7 +9,9 @@ import android.graphics.drawable.ColorDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.LinearLayout;
+import android.widget.*;
+import android.view.ViewGroup;
+import android.content.DialogInterface;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
@@ -42,6 +44,8 @@ public class UiDialog {
         tv.setText(t);
         tv.setTextColor(ThemeUtil.color(a, R.attr.gTextPri));
         tv.setTextSize(16.5f);
+        tv.setMaxLines(2);
+        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         return tv;
     }
@@ -60,34 +64,144 @@ public class UiDialog {
         return d;
     }
 
-    /** 列表菜单：标题 + 选项行，点了回调序号 */
-    public static void menu(final Activity a, String title, String[] items, final Pick cb) {
-        if (items.length > 6) {
-            new AlertDialog.Builder(a).setTitle(title).setItems(items,(d,i)->cb.onPick(i)).show();
-            return;
+    // Only the body scrolls. Respect the smaller window when the IME is open.
+    private static void body(Activity a, LinearLayout card, View content) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2, 1f);
+        lp.topMargin = dp(a, 8);
+        card.addView(content, lp);
+    }
+
+    public static AlertDialog menu(Activity a, String title, String[] items, Pick cb) {
+        LinearLayout root = card(a);
+        if (title != null && !title.isEmpty()) root.addView(titleView(a, title));
+        ListView list = new ListView(a) {
+            protected void onMeasure(int w, int h) {
+                super.onMeasure(w, capped(a, h));
+            }
+        };
+        list.setTag("apollo-menu");
+        list.setDivider(null);
+        list.setBackgroundColor(Color.TRANSPARENT);
+        list.setAdapter(new BaseAdapter() {
+            public int getCount() { return items.length; }
+            public String getItem(int i) { return items[i]; }
+            public long getItemId(int i) { return i; }
+            public View getView(int i, View old, ViewGroup parent) {
+                TextView row = old == null ? new TextView(a) : (TextView) old;
+                row.setText(getItem(i));
+                row.setTextColor(ThemeUtil.color(a, R.attr.gTextPri));
+                row.setTextSize(15.5f);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setMinHeight(dp(a, 48));
+                row.setPadding(dp(a, 2), dp(a, 9), dp(a, 2), dp(a, 9));
+                return row;
+            }
+        });
+        body(a, root, list);
+        AlertDialog dialog = show(a, root);
+        list.setOnItemClickListener((parent, view, i, id) -> {
+            dialog.dismiss();
+            cb.onPick(i);
+        });
+        return dialog;
+    }
+
+    private static int capped(Activity a, int spec) {
+        int cap = (int)(a.getResources().getDisplayMetrics().heightPixels * .64f);
+        int mode = View.MeasureSpec.getMode(spec);
+        if (mode == View.MeasureSpec.EXACTLY) return spec;
+        if (mode != View.MeasureSpec.UNSPECIFIED) cap = Math.min(cap, View.MeasureSpec.getSize(spec));
+        return View.MeasureSpec.makeMeasureSpec(cap, View.MeasureSpec.AT_MOST);
+    }
+
+    static void style(Activity a, View view) {
+        ColorStateList tint = ColorStateList.valueOf(accent(a));
+        if (view instanceof TextView) {
+            TextView t = (TextView)view;
+            t.setTextColor(ThemeUtil.color(a, R.attr.gTextPri));
+            t.setHintTextColor(ThemeUtil.color(a, R.attr.gTextSec));
+            if (t instanceof EditText) t.setBackgroundTintList(tint);
+            if (t instanceof Button) {
+                t.setBackgroundTintList(tint);
+                t.setTextColor(ThemeUtil.color(a, R.attr.gOnAccent));
+            }
+        } else if (view instanceof SeekBar) {
+            SeekBar bar = (SeekBar)view;
+            bar.setProgressTintList(tint);
+            bar.setThumbTintList(tint);
+            bar.setProgressBackgroundTintList(ColorStateList.valueOf(ThemeUtil.color(a, R.attr.gTextFaint)));
+        } else if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup)view;
+            for (int i=0; i<group.getChildCount(); i++) style(a, group.getChildAt(i));
         }
-        LinearLayout ll = card(a);
-        if (title != null && !title.isEmpty()) {
-            TextView t = titleView(a, title);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.bottomMargin = dp(a, 8);
-            ll.addView(t, lp);
+    }
+
+    static final class Panel {
+        private final Activity a;
+        private final LinearLayout root, buttons;
+        private AlertDialog dialog;
+        private TextView positive;
+
+        Panel(Activity activity, String title) {
+            a = activity;
+            root = card(a);
+            root.addView(titleView(a, title));
+            buttons = new LinearLayout(a);
+            buttons.setGravity(Gravity.CENTER_VERTICAL);
         }
-        final AlertDialog[] holder = new AlertDialog[1];
-        for (int i = 0; i < items.length; i++) {
-            final int idx = i;
-            TextView row = new TextView(a);
-            row.setText(items[i]);
-            row.setTextColor(ThemeUtil.color(a, R.attr.gTextPri));
-            row.setTextSize(15.5f);
-            row.setPadding(dp(a, 2), dp(a, 13), dp(a, 2), dp(a, 13));
-            row.setOnClickListener(v -> {
-                if (holder[0] != null) holder[0].dismiss();
-                cb.onPick(idx);
+        Panel setMessage(String text) {
+            TextView message = new TextView(a);
+            message.setText(text);
+            message.setTextSize(15);
+            return setView(message);
+        }
+        Panel setView(View view) {
+            style(a, view);
+            ScrollView scroll = new ScrollView(a) {
+                protected void onMeasure(int w, int h) {
+                    super.onMeasure(w, capped(a, h));
+                }
+            };
+            scroll.addView(view);
+            body(a, root, scroll);
+            return this;
+        }
+        private TextView action(String label, int which, DialogInterface.OnClickListener listener) {
+            TextView button = btn(a, label, which == DialogInterface.BUTTON_NEGATIVE
+                    ? ThemeUtil.color(a, R.attr.gTextSec) : accent(a));
+            button.setMinHeight(dp(a, 48));
+            button.setGravity(Gravity.CENTER);
+            button.setFocusable(true);
+            button.setOnClickListener(v -> {
+                dialog.dismiss();
+                if (listener != null) listener.onClick(dialog, which);
             });
-            ll.addView(row);
+            buttons.addView(button, which == DialogInterface.BUTTON_NEUTRAL ? 0 : buttons.getChildCount() - (positive == null ? 0 : 1), new LinearLayout.LayoutParams(0, -2, 1f));
+            return button;
         }
-        holder[0] = show(a, ll);
+        Panel setPositiveButton(String label, DialogInterface.OnClickListener listener) {
+            positive = action(label, DialogInterface.BUTTON_POSITIVE, listener);
+            return this;
+        }
+        Panel setNeutralButton(String label, DialogInterface.OnClickListener listener) {
+            action(label, DialogInterface.BUTTON_NEUTRAL, listener);
+            return this;
+        }
+        Panel setNegativeButton(String label, DialogInterface.OnClickListener listener) {
+            action(label, DialogInterface.BUTTON_NEGATIVE, listener);
+            return this;
+        }
+        Panel show() {
+            root.addView(buttons);
+            dialog = UiDialog.show(a, root);
+            return this;
+        }
+        void setPositiveEnabled(boolean enabled) {
+            positive.setEnabled(enabled);
+            positive.setAlpha(enabled ? 1f : .45f);
+        }
+        boolean isShowing() { return dialog.isShowing(); }
+        void dismiss() { dialog.dismiss(); }
     }
 
     /** 确认框：标题 + 说明（可空） + 取消/确认两键 */

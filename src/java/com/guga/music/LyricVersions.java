@@ -75,7 +75,7 @@ final class LyricVersions {
         });
         box.addView(label);
         box.addView(slider);
-        new AlertDialog.Builder(a).setTitle(old.text).setView(box).setPositiveButton("应用",(d,k)->{
+        new UiDialog.Panel(a,old.text).setView(box).setPositiveButton("应用",(d,k)->{
             long delta=(slider.getProgress()-200)*10L;
             long at=old.timeMs+delta;
             if(at<0 || (i>0 && at<=r.lines.get(i-1).timeMs) ||
