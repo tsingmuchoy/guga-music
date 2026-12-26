@@ -8,6 +8,12 @@ public class Track {
     public String author;
     public int durationSec;
 
+    // Only explicitly selected parts carry a suffix. Ordinary BV keys never change on CID resolution.
+    static String video(String key) {
+        int i = key.indexOf("__p");
+        return i < 0 ? key : key.substring(0,i);
+    }
+
     public Track() {}
 
     public Track(String bvid, String title, String cover, String author, int durationSec) {

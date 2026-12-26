@@ -33,7 +33,7 @@ public class LocalPlaylistActivity extends Activity {
             if (cv == null) cv = LayoutInflater.from(LocalPlaylistActivity.this).inflate(R.layout.item_track, parent, false);
             Track t = tracks.get(p);
             ImgLoader.load(cv.findViewById(R.id.ivCover), t.cover);
-            ((TextView) cv.findViewById(R.id.tvTitle)).setText(t.title);
+            ((TextView) cv.findViewById(R.id.tvTitle)).setText(ListeningTools.title(LocalPlaylistActivity.this,t));
             ((TextView) cv.findViewById(R.id.tvSub)).setText(
                     (t.author == null ? "" : t.author) + " · " + Track.fmtDur(t.durationSec));
             return cv;
@@ -65,7 +65,8 @@ public class LocalPlaylistActivity extends Activity {
         lv.setOnItemClickListener((p, v, pos, id) -> playFrom(pos));
         lv.setOnItemLongClickListener((p, v, pos, id) -> {
             final Track t = tracks.get(pos);
-            UiDialog.menu(this, t.title, new String[]{"从歌单移除"}, idx -> {
+            UiDialog.menu(this, t.title, new String[]{"歌曲操作","从歌单移除"}, idx -> {
+                if(idx==0) { ListeningTools.song(this,t); return; }
                 db.removeTrack(pid, t.bvid);
                 reload();
             });

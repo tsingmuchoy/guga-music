@@ -26,6 +26,33 @@ public final class GlassRegressionTest extends Instrumentation {
         if (!condition) throw new AssertionError(message);
     }
 
+    private void testListeningTools() throws Exception {
+        QueueManager order=new QueueManager(new java.util.Random(99));
+        int at=0;
+        java.util.Set<Integer> seen=new java.util.HashSet<>();
+        seen.add(at);
+        for(int i=1;i<801;i++) {
+            int prediction=order.peek(801,at);
+            int previous=at;
+            at=order.next(801,at);
+            check(at==prediction && seen.add(at),"shuffle repeats or diverges from prefetch");
+            check(order.previous(801,at)==previous && order.next(801,previous)==at,"shuffle history");
+        }
+        order.insertNext(801,at);
+        check(order.next(802,at)==at+1,"insert next");
+        check(PlaybackEngine.incoming(2000,2000)==0f && PlaybackEngine.incoming(1000,2000)==0.5f
+            && PlaybackEngine.incoming(-1,2000)==1f,"fade bounds");
+        check(Track.video("BVexample__p123").equals("BVexample"),"part ID");
+        check(!RetryPolicy.blocked(300000,"timeout") && RetryPolicy.blocked(300000,"empty"),"lyric retry");
+        check(!ApolloBackup.supported("bili","sessdata","secret"),"session must not be backed up");
+        check(!ApolloBackup.supported("update","int_url","url"),"exclude transient download URL");
+        check(ApolloBackup.supported("ui","theme_id","paper") &&
+              ApolloBackup.supported("player","transition",2000),"migrate preferences");
+        check(!ApolloBackup.supported("player_state","queue_json","[{'bvid':'../bad'}]"),"invalid queue");
+        check(ApolloBackup.supported("player_state","queue_json","[{'bvid':'BV1__p2'}]"),"valid queue");
+        check(LyricsProvider.forKey("missing").fetch(null,null,0)==null,"unknown lyric provider");
+    }
+
     private void testVivoQueueIdentity() {
         Track a = new Track("BVfixtureA", "A", "", "", 0);
         Track b = new Track("BVfixtureB", "B", "", "", 0);
@@ -55,6 +82,7 @@ public final class GlassRegressionTest extends Instrumentation {
             testPlaybackLyrics();
             onMainChecked(this::testVivoLyricsExtras);
             testVivoQueueIdentity();
+            testListeningTools();
             testPlaybackGlass();
             if (Build.VERSION.SDK_INT >= 33) testScrollingGlass();
             testAddedGlassSurfaces();
@@ -63,7 +91,7 @@ public final class GlassRegressionTest extends Instrumentation {
             // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
             //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
             for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
-            result.putString("stream", "PASS: visibility, exception cleanup, rebind, detach, adaptive control layout, shader, import and lyric limits, romanization cache, playback lyrics, Vivo queue identity, scrolling glass, queue edge and glass coverage, optical clarity and dispersion, theme picker, theme screenshots\n");
+            result.putString("stream", "PASS: listening tools, visibility, exception cleanup, rebind, detach, adaptive control layout, shader, import and lyric limits, romanization cache, playback lyrics, Vivo queue identity, scrolling glass, queue edge and glass coverage, optical clarity and dispersion, theme picker, theme screenshots\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "FAIL: " + android.util.Log.getStackTraceString(error));

@@ -12,6 +12,7 @@
         android:targetSdkVersion="37" />
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -42,6 +43,11 @@
         </activity>
 
         <activity android:name=".PlayerActivity" android:exported="false" />
+        <receiver android:name=".LyricWidget" android:exported="false" android:label="Apollo 歌词">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/apollo_lyrics" />
+        </receiver>
+        <activity android:name=".DriveActivity" android:screenOrientation="sensorLandscape" android:exported="false" />
         <activity android:name=".LyricsActivity" android:exported="false" />
         <activity android:name=".LyricsSearchActivity" android:exported="false" />
         <activity android:name=".PlaylistImportActivity" android:exported="true" android:launchMode="singleTop">

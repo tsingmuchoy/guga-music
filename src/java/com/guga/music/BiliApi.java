@@ -321,7 +321,7 @@ public class BiliApi {
     /** 取视频字幕（歌词兜底用）：优先中文字幕轨 */
     public void subtitles(String bvid, long cid, Cb<List<Lyrics.Line>> cb) {
         run(() -> {
-            JSONObject r = getJson("https://api.bilibili.com/x/player/v2?bvid=" + bvid + "&cid=" + cid);
+            JSONObject r = getJson("https://api.bilibili.com/x/player/v2?bvid=" + Track.video(bvid) + "&cid=" + cid);
             if (r.optInt("code") != 0) throw new Exception("字幕接口错误 " + r.optInt("code") + "：" + r.optString("message"));
             JSONObject data = r.getJSONObject("data");
             JSONObject sub = data.optJSONObject("subtitle");
@@ -354,11 +354,59 @@ public class BiliApi {
         }, cb);
     }
 
+    void comments(String key,int page,Cb<List<String>> cb) {
+        run(()->{
+            prepare();
+            Map<String,String> params=new HashMap<>();
+            params.put("bvid",Track.video(key));
+            long aid=getJson("https://api.bilibili.com/x/web-interface/wbi/view?"+
+                    Wbi.signQuery(params,mixin())).getJSONObject("data").getLong("aid");
+            JSONObject response=getJson("https://api.bilibili.com/x/v2/reply?type=1&sort=0&ps=20&pn="
+                    +Math.max(1,page)+"&oid="+aid);
+            if(response.optInt("code",-1)!=0) throw new Exception("评论暂不可用");
+            JSONArray rows=response.getJSONObject("data").optJSONArray("replies");
+            List<String> result=new ArrayList<>();
+            if(rows!=null) for(int j=0;j<rows.length();j++) {
+                JSONObject r=rows.getJSONObject(j);
+                result.add(r.getJSONObject("member").optString("uname","匿名")+"   ·   "+r.optInt("like")+" 赞"+
+                        "\n"+r.getJSONObject("content").optString("message"));
+            }
+            return result;
+        },cb);
+    }
+
+    private List<Track> partsOf(JSONObject d,String video) throws Exception {
+        List<Track> out = new ArrayList<>();
+        JSONArray pages = d.getJSONArray("pages");
+        for (int i=0; i<pages.length(); i++) {
+            JSONObject p = pages.getJSONObject(i);
+            long cid = p.getLong("cid");
+            if (cid <= 0) continue;
+            Track t = new Track(pages.length()==1 ? video : video+"__p"+cid,
+                p.optString("part",d.optString("title")),d.optString("pic"),
+                d.getJSONObject("owner").optString("name"),p.optInt("duration"));
+            t.cid = cid;
+            out.add(t);
+        }
+        return out;
+    }
+
+    void parts(String key,Cb<List<Track>> cb) {
+        run(() -> {
+            prepare();
+            String video = Track.video(key);
+            Map<String,String> p = new HashMap<>();
+            p.put("bvid",video);
+            JSONObject data = getJson("https://api.bilibili.com/x/web-interface/wbi/view?" + Wbi.signQuery(p,mixin()));
+            return partsOf(data.getJSONObject("data"),video);
+        },cb);
+    }
+
     public void view(String bvid, Cb<Track> cb) {
         run(() -> {
             prepare();
             Map<String, String> p = new HashMap<>();
-            p.put("bvid", bvid);
+            p.put("bvid", Track.video(bvid));
             String url = "https://api.bilibili.com/x/web-interface/wbi/view?" + Wbi.signQuery(p, mixin());
             JSONObject j = getJson(url);
             if (j.getInt("code") != 0) throw new Exception("获取视频信息失败：" + j.optString("message"));
@@ -366,6 +414,11 @@ public class BiliApi {
             Track t = new Track();
             t.bvid = bvid;
             t.cid = d.optLong("cid");
+            if (bvid.contains("__p")) {
+                long wanted = Long.parseLong(bvid.substring(bvid.indexOf("__p")+3));
+                for (Track part : partsOf(d,Track.video(bvid))) if (part.cid == wanted) return part;
+                throw new Exception("分 P 已失效");
+            }
             t.title = d.optString("title");
             t.cover = d.optString("pic");
             t.author = d.optJSONObject("owner") != null ? d.getJSONObject("owner").optString("name") : "";
@@ -421,7 +474,7 @@ public class BiliApi {
         run(() -> {
             prepare();
             Map<String, String> p = new HashMap<>();
-            p.put("bvid", t.bvid);
+            p.put("bvid", Track.video(t.bvid));
             p.put("cid", String.valueOf(t.cid));
             p.put("fnval", "4048"); // 请求 DASH + FLAC + 杜比等全部流
             p.put("fnver", "0");
@@ -526,21 +579,24 @@ public class BiliApi {
         }, cb);
     }
 
-    /** 最近一次收藏夹读取是否被 40 页上限截断（UI 据此提示，别让用户以为夹子只有这么点歌） */
-    public volatile boolean lastFavTruncated = false;
-
     public void favTracks(long mediaId, Cb<List<Track>> cb) {
+        favTracks(mediaId, () -> true, null, cb);
+    }
+
+    void favTracks(long mediaId, java.util.function.BooleanSupplier active,
+                   java.util.function.Consumer<List<Track>> progress, Cb<List<Track>> cb) {
         run(() -> {
             prepare();
-            lastFavTruncated = false;
             List<Track> out = new ArrayList<>();
             int pn = 1;
-            while (pn <= 40) { // ps 上限 20，最多 40 页 = 800 条
+            java.util.HashSet<String> seen = new java.util.HashSet<>();
+            while (active.getAsBoolean()) {
                 JSONObject j = getJson("https://api.bilibili.com/x/v3/fav/resource/list?media_id=" + mediaId + "&pn=" + pn + "&ps=20&platform=web");
                 if (j.getInt("code") != 0) throw new Exception("收藏内容读取失败（" + j.getInt("code") + "）：" + j.optString("message"));
                 JSONObject d = j.getJSONObject("data");
                 JSONArray arr = d.optJSONArray("medias");
                 if (arr == null || arr.length() == 0) break;
+                if (!seen.add(arr.getJSONObject(0).optString("id") + ":" + arr.getJSONObject(0).optString("bvid"))) break;
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject o = arr.getJSONObject(i);
                     String bvid = o.optString("bvid");
@@ -556,11 +612,12 @@ public class BiliApi {
                     out.add(t);
                 }
                 if (!d.optBoolean("has_more")) break;
+                if (progress != null && (pn == 1 || pn % 5 == 0)) {
+                    List<Track> snapshot = new ArrayList<>(out);
+                    MAIN.post(() -> { if (active.getAsBoolean()) progress.accept(snapshot); });
+                }
+                if (pn >= 1000) throw new Exception("已达到两万条保护上限");
                 pn++;
-            }
-            if (pn > 40) {
-                lastFavTruncated = true;
-                Diag.log(appCtx, "📁 收藏夹超过 800 首，本次只取前 " + out.size() + " 首");
             }
             return out;
         }, cb);

@@ -257,6 +257,7 @@ public class LyricsSearchActivity extends Activity {
                 slp.height = (int) (getResources().getDisplayMetrics().heightPixels * 0.55);
                 sv.setLayoutParams(slp);
                 final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
+                new LyricPreview().bind(dlg,root.findViewById(R.id.tvPrevBody),lines,bvid);
                 root.findViewById(R.id.btnPrevBack).setOnClickListener(v -> dlg.dismiss());
                 root.findViewById(R.id.btnPrevUse).setOnClickListener(v -> { dlg.dismiss(); applyChoice(c, pack); });
                 dlg.show();

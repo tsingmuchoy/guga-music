@@ -44,7 +44,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="正在播放"
+            android:id="@+id/btnTools" android:minHeight="48dp" android:gravity="center_vertical" android:text="播放工具  ▾"
             android:textColor="?attr/gTextFaint"
             android:textSize="12sp" />
 

@@ -147,7 +147,7 @@ final List<String> nameCands = new ArrayList<>();
 final List<String> queries = new ArrayList<>();
 }
 
-private static Hints hintsOf(Track t) {
+static Hints hintsOf(Track t) {
 Hints h = new Hints();
 String raw = t.title == null ? "" : t.title;
 Matcher bm = Pattern.compile("《([^》]+)》").matcher(raw);
@@ -155,7 +155,7 @@ if (bm.find()) {
 h.name = bm.group(1).trim();
 String before = cleanTitle(raw.substring(0, bm.start()));
 String[] seg = before.split("[-—|/]");
-h.artist = seg[seg.length - 1].trim();
+h.artist = seg.length==0 ? "" : seg[seg.length - 1].trim();
 }
 String cleaned = cleanTitle(raw);
 if (h.name.isEmpty() && !cleaned.isEmpty()) {
@@ -260,7 +260,7 @@ public interface SongInfoListener { void onSongInfoChanged(String bvid); }
 private static volatile SongInfoListener songInfoListener;
 public static void setSongInfoListener(SongInfoListener l) { songInfoListener = l; }
 /** 匹配发生在线程池，回调一律切主线程（通知/会话刷新走主线程） */
-private static void fireSongInfo(String bvid) {
+static void fireSongInfo(String bvid) {
 if (bvid == null || songInfoListener == null) return;
 new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
 SongInfoListener l = songInfoListener;
@@ -272,7 +272,7 @@ try { l.onSongInfoChanged(bvid); } catch (Exception ignored) {}
 interface EditListener { void onLyricsEdited(String bvid, Result result); }
 private static volatile EditListener editListener;
 static void setEditListener(EditListener l) { editListener = l; }
-private static void fireLyricsEdit(String bvid, Result result) {
+static void fireLyricsEdit(String bvid, Result result) {
 EditListener l = editListener;
 if (l == null || bvid == null) return;
 new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
@@ -375,6 +375,7 @@ if (memo != null) { cb.onCover(memo.isEmpty() ? null : memo); return; }
 POOL.execute(() -> {
 CoverCand w = null;
 try { w = pickCoverArt(track, hintsOf(track)); } catch (Exception ignored) {}
+if(w!=null && !w.album.isEmpty()) ListeningTools.info(ctx).edit().putString("auto_album_"+track.bvid,w.album).apply();
 COVER_MEM.put(track.bvid, w == null ? "" : w.url);
 if (w != null) Diag.log(ctx, "\uD83D\uDDBC 专辑封面已替换（" + w.src + "专辑图）");
 final String f = w == null ? null : w.url;
@@ -383,7 +384,7 @@ new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> cb.onCover(
 }
 
 private static class CoverCand {
-String url; String src; int score; boolean artistHit; long diff;
+String url; String src; int score; boolean artistHit; long diff; String album="";
 CoverCand(String u, String s, int sc, boolean ah, long d) { url = u; src = s; score = sc; artistHit = ah; diff = d; }
 }
 
@@ -411,7 +412,16 @@ out.add(v);
 return out;
 }
 
+static String lookupAlbum(Track track) {
+CoverCand best=pickCoverArt(track,hintsOf(track),true);
+return best==null?"":best.album;
+}
+
 private static CoverCand pickCoverArt(Track track, Hints hints) {
+return pickCoverArt(track,hints,false);
+}
+
+private static CoverCand pickCoverArt(Track track, Hints hints,boolean albumOnly) {
 java.util.List<String> cands = coverCandsOf(hints);
 java.util.Map<String, CoverCand> byUrl = new java.util.LinkedHashMap<>();
 try { collectNetEaseCovers(track, hints, cands, byUrl); } catch (Exception ignored) {}
@@ -419,6 +429,7 @@ try { collectQqCovers(track, hints, cands, byUrl); } catch (Exception ignored) {
 try { collectKuwoCovers(track, hints, cands, byUrl); } catch (Exception ignored) {}
 CoverCand bestHit = null, bestLoose = null;
 for (CoverCand c : byUrl.values()) {
+if(albumOnly && c.album.isEmpty()) continue;
 if (c.artistHit && (c.score >= 100 || (c.score >= 80 && c.diff <= 3000))) {
 if (bestHit == null || c.score > bestHit.score || (c.score == bestHit.score && c.diff < bestHit.diff)) bestHit = c;
 } else if (c.score == 100 && c.diff <= 3000) {
@@ -457,7 +468,9 @@ if (!an.isEmpty() && ((track.title != null && track.title.contains(an))
 }
 }
 String url = pic.contains("?") ? pic : pic + "?param=400y400";
-putCover(byUrl, new CoverCand(url, "网易云", score, artistHit, diff));
+CoverCand item=new CoverCand(url,"网易云",score,artistHit,diff);
+item.album=al.optString("name");
+putCover(byUrl,item);
 }
 }
 }
@@ -491,7 +504,9 @@ if (an.length() >= 2 && ((track.title != null && track.title.contains(an))
 }
 }
 String url = "https://y.gtimg.cn/music/photo_new/T002R500x500M000" + amid + ".jpg";
-putCover(byUrl, new CoverCand(url, "QQ音乐", score, artistHit, diff));
+CoverCand item=new CoverCand(url,"QQ音乐",score,artistHit,diff);
+item.album=sj.optString("albumname");
+putCover(byUrl,item);
 }
 }
 }
@@ -503,6 +518,7 @@ Context app = ctx.getApplicationContext();
 android.content.SharedPreferences sp = app.getSharedPreferences("lyrics_alt", Context.MODE_PRIVATE);
 int next = sp.getInt("alt_" + track.bvid, 0) + 1;
 sp.edit().putInt("alt_" + track.bvid, next).apply();
+LyricVersions.clear(app,track.bvid);
 LyricsDb.unbind(app, track.bvid); // 用户主动换版本：解除手动锁定，回到自动匹配
 fireSongInfo(track.bvid);        // 先按新口径刷一次，随后 fetchSync 命中会再刷
 try {
@@ -517,10 +533,13 @@ new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> cb.onResult
 }
 
 private static Result fetchSync(Context ctx, Track track, BiliApi api) {
-File dir = new File(ctx.getFilesDir(), "lyrics_v5");
-if (!dir.exists()) dir.mkdirs();
-File cache = new File(dir, track.bvid + ".lrc");
-File none = new File(dir, track.bvid + ".none");
+if (track==null || track.bvid==null) return new Result(new ArrayList<>(),"");
+Result saved=LyricVersions.active(ctx,track.bvid);
+if (saved!=null && saved.has()) return saved;
+long retry = RetryPolicy.EMPTY;
+LyricsRepository repository=new LyricsRepository(ctx,track.bvid);
+File dir=repository.folder;
+File cache=repository.lyrics;
 Hints hints = hintsOf(track);
 // 手动锁定的歌词版本（歌词页手动搜索确认后按 BV 存进 lyrics.db）：优先于自动匹配
 LyricsDb.Bind bind = LyricsDb.get(ctx, track.bvid);
@@ -546,9 +565,10 @@ mc.src = bind.src; mc.ref = bind.ref; mc.name = bind.name; mc.artist = bind.arti
 Result br = acceptPack(cache, fetchBoundPack(mc), bind.label);
 if (br != null) { Diag.log(ctx, "🎤 歌词命中：手动锁定（" + srcShort(bind.src) + "）"); return maybeWords(ctx, track, maybeEnrich(ctx, track, br, cache, dir), cache, dir); }
 } catch (Exception ignored) {}
+retry = Math.min(retry,RetryPolicy.ERROR);
 // 锁定源这次没取到：落到下面自动流程兜底，绑定保留、下次播放再试
 }
-if (none.exists() && System.currentTimeMillis() - none.lastModified() < 3L * 24 * 3600 * 1000) {
+if (repository.blocked()) {
 recordAutoSong(track.bvid, null, null);
 return new Result(new ArrayList<>(), "");
 }
@@ -559,25 +579,21 @@ int alt = ctx.getSharedPreferences("lyrics_alt", Context.MODE_PRIVATE).getInt("a
 // 按用户设置的顺序逐源尝试（设置页可调；B 站字幕始终最后兜底）
 for (String key : sourceOrder(ctx)) {
 try {
-LrcPack pack = null;
-if (key.equals("qq")) pack = qqLyrics(track, hints, alt);
-else if (key.equals("netease")) pack = neteaseLyrics(track, hints, alt);
-else if (key.equals("kugou")) { pack = kugouLyrics(track, hints, alt); }
-else if (key.equals("kuwo")) { pack = kuwoLyrics(track, hints, alt); }
-else if (key.equals("amll")) { pack = amllLyrics(track, hints, alt); }
-else if (key.equals("lrclib")) { String s1 = lrclibLyrics(track, hints, alt); if (s1 != null) pack = new LrcPack(s1); }
+LrcPack pack = LyricsProvider.forKey(key).fetch(track,hints,alt);
 Result r = acceptPack(cache, pack, srcLabel(key));
 if (r != null) {
 recordAutoSong(track.bvid, (pack.song != null && !pack.song.isEmpty()) ? pack.song : hints.name, (pack.song != null && !pack.song.isEmpty()) ? pack.singer : hints.artist);
 Diag.log(ctx, "🎤 歌词命中：" + srcShort(key) + "《" + hints.name + "》"); return maybeWords(ctx, track, maybeEnrich(ctx, track, r, cache, dir), cache, dir); }
-} catch (Exception ignored) {}
+} catch (Exception failure) { retry=RetryPolicy.failure(retry,failure); }
 }
 
 // B 站字幕兜底
-Result sr = trySubtitles(ctx, track, api, cache);
+boolean[] failed = {false};
+Result sr = trySubtitles(ctx, track, api, cache, failed);
+if (failed[0]) retry = Math.min(retry,RetryPolicy.ERROR);
 if (sr != null) { recordAutoSong(track.bvid, null, null); return maybeWords(ctx, track, maybeEnrich(ctx, track, sr, cache, dir), cache, dir); }
 
-try { writeFile(none, ""); trimLyricsDir(none); } catch (Exception ignored) {}
+repository.recordMiss(ctx,retry);
 Diag.log(ctx, "🎤 歌词未命中：《" + hints.name + "》");
 recordAutoSong(track.bvid, null, null);
 return new Result(new ArrayList<>(), "");
@@ -844,6 +860,7 @@ new File(dir, bvid + ".none").delete();
 LyricsDb.Bind b = new LyricsDb.Bind();
 b.src = c.src; b.ref = c.ref; b.name = c.name; b.artist = c.artist; b.durMs = c.durMs; b.label = label;
 b.cover = c.cover;
+LyricVersions.clear(ctx,bvid);
 LyricsDb.bind(ctx, bvid, b);
 COVER_MEM.remove(bvid);
 ctx.getSharedPreferences("lyrics_alt", Context.MODE_PRIVATE).edit().remove("alt_" + bvid).apply();
@@ -867,6 +884,7 @@ fireSongInfo(bvid);   // 只锁封面+原歌名：也要让通知栏换歌名
 
 /** 解除手动锁定并清掉歌词缓存，回到自动匹配 */
 public static void clearManual(Context ctx, String bvid) {
+LyricVersions.clear(ctx,bvid);
 LyricsDb.unbind(ctx, bvid);
 COVER_MEM.remove(bvid);
 recordAutoSong(bvid, null, null);
@@ -886,6 +904,8 @@ public static boolean isBound(Context ctx, String bvid) { return LyricsDb.get(ct
 /** 播放/歌词页/通知栏显示用的歌名：手动匹配优先，其次自动匹配到的歌词所属歌曲，否则用视频标题 */
 public static String displayName(Context ctx, Track t) {
 if (t == null) return "";
+String edited=ListeningTools.info(ctx).getString("t_"+t.bvid,null);
+if (edited!=null) return edited;
 LyricsDb.Bind bd = LyricsDb.get(ctx, t.bvid);
 if (bd != null && bd.name != null && !bd.name.isEmpty()) return bd.name;
 String[] a = songOf(ctx, t);
@@ -896,6 +916,8 @@ return t.title == null ? "" : t.title;
 /** 显示用的歌手：手动匹配优先，其次自动匹配到的歌词所属歌手，否则视频 UP 主 */
 public static String displayArtist(Context ctx, Track t) {
 if (t == null) return "";
+String edited=ListeningTools.info(ctx).getString("a_"+t.bvid,null);
+if (edited!=null) return edited;
 LyricsDb.Bind bd = LyricsDb.get(ctx, t.bvid);
 if (bd != null && bd.artist != null && !bd.artist.isEmpty()) return bd.artist;
 String[] a = songOf(ctx, t);
@@ -922,7 +944,7 @@ File dir = new File(ctx.getFilesDir(), "lyrics_v5");
 File f = new File(dir, t.bvid + ".lrc");
 if (!f.exists()) return null;
 File none = new File(dir, t.bvid + ".none");
-if (none.exists() && System.currentTimeMillis() - none.lastModified() < 3L * 24 * 3600 * 1000) return null;
+
 String src = "", song = "", singer = "";
 try (java.io.BufferedReader br = new java.io.BufferedReader(
         new java.io.InputStreamReader(new java.io.FileInputStream(f), java.nio.charset.StandardCharsets.UTF_8))) {
@@ -942,7 +964,7 @@ if (h.name.isEmpty()) return null;
 return new String[]{h.name, h.artist};
 }
 
-private static Result trySubtitles(Context ctx, Track track, BiliApi api, File cache) {
+private static Result trySubtitles(Context ctx, Track track, BiliApi api, File cache, boolean[] failed) {
 try {
 final Object lock = new Object();
 final List<Line>[] box = new List[1];
@@ -950,16 +972,16 @@ if (track.cid == 0) {
 api.view(track.bvid, new BiliApi.Cb<Track>() {
 @Override public void onOk(Track full) {
 track.cid = full.cid;
-fetchSubtitles(api, track, box, lock);
+fetchSubtitles(api, track, box, lock, failed);
 }
 @Override public void onErr(String msg) {
-synchronized (lock) { box[0] = new ArrayList<>(); lock.notifyAll(); }
+synchronized (lock) { failed[0]=true; box[0] = new ArrayList<>(); lock.notifyAll(); }
 }
 });
 } else {
-fetchSubtitles(api, track, box, lock);
+fetchSubtitles(api, track, box, lock, failed);
 }
-synchronized (lock) { lock.wait(20000); }
+synchronized (lock) { if (box[0]==null) lock.wait(20000); if(box[0]==null) failed[0]=true; }
 if (box[0] != null && box[0].size() >= 5) {
 StringBuilder sb = new StringBuilder("#src:视频字幕\n");
 for (Line l : box[0]) {
@@ -971,7 +993,7 @@ trimLyricsDir(cache);
 Diag.log(ctx, "🎤 歌词命中：视频字幕");
 return new Result(box[0], "视频字幕");
 }
-} catch (Exception ignored) {}
+} catch (Exception ignored) { failed[0]=true; }
 return null;
 }
 
@@ -1094,7 +1116,7 @@ else if (m.roma == null) m.roma = txt;
 }
 
 /** 读缓存文件：拆出 #src 主歌词与 #trans/#roma 分段并对齐 */
-private static Result parseCache(String content) {
+static Result parseCache(String content) {
 if (content == null) return null;
 String src = "缓存";
 if (content.startsWith("#src:")) {
@@ -1602,7 +1624,7 @@ ref.append(stamp(y.startMs)).append(lt).append("\n");
 return attachYWords(r, yl, ref.toString());
 }
 
-private static String cacheText(Result r) {
+static String cacheText(Result r) {
 StringBuilder sb = new StringBuilder();
 appendHead(sb, r.source, r.song, r.singer);
 sb.append(lrcTextOf(r.lines));
@@ -1732,13 +1754,13 @@ try { stream.write(text.getBytes(StandardCharsets.UTF_8)); out.finishWrite(strea
 catch (Exception e) { out.failWrite(stream); throw e; }
 }
 
-private static void fetchSubtitles(BiliApi api, Track track, final List<Line>[] box, final Object lock) {
+private static void fetchSubtitles(BiliApi api, Track track, final List<Line>[] box, final Object lock, final boolean[] failed) {
 api.subtitles(track.bvid, track.cid, new BiliApi.Cb<List<Line>>() {
 @Override public void onOk(List<Line> lines) {
 synchronized (lock) { box[0] = lines; lock.notifyAll(); }
 }
 @Override public void onErr(String msg) {
-synchronized (lock) { box[0] = new ArrayList<>(); lock.notifyAll(); }
+synchronized (lock) { failed[0]=true; box[0] = new ArrayList<>(); lock.notifyAll(); }
 }
 });
 }
@@ -1749,7 +1771,7 @@ long id; int group; long diff; String ak; String name = ""; String artist = "";
 Cand(long i, int g, long d) { id = i; group = g; diff = d; }
 }
 
-private static LrcPack neteaseLyrics(Track track, Hints hints, int alt) throws Exception {
+static LrcPack neteaseLyrics(Track track, Hints hints, int alt) throws Exception {
 long wantDur = track.durationSec > 0 ? track.durationSec * 1000L : -1;
 Map<Long, Cand> byId = new HashMap<>();
 for (String q : hints.queries) {
@@ -1816,7 +1838,7 @@ return null;
 }
 
 // ---------------- LRCLIB ----------------
-private static String lrclibLyrics(Track track, Hints hints, int alt) throws Exception {
+static String lrclibLyrics(Track track, Hints hints, int alt) throws Exception {
 if (hints.name.isEmpty()) return null;
 long want = track.durationSec;
 // 精确 get：歌名+歌手+时长
@@ -1878,7 +1900,7 @@ return sb.toString();
 }
 
 // ---------------- 酷狗 ----------------
-private static LrcPack kugouLyrics(Track track, Hints hints, int alt) throws Exception {
+static LrcPack kugouLyrics(Track track, Hints hints, int alt) throws Exception {
 long wantDur = track.durationSec > 0 ? track.durationSec * 1000L : -1;
 Map<Long, Cand> byId = new HashMap<>();
 for (String q : hints.queries) {
@@ -1975,7 +1997,7 @@ private static long kuwoDurMs(JSONObject sj) {
 try { return Long.parseLong(sj.optString("DURATION").trim()) * 1000L; } catch (Exception e) { return 0; }
 }
 
-private static LrcPack kuwoLyrics(Track track, Hints hints, int alt) throws Exception {
+static LrcPack kuwoLyrics(Track track, Hints hints, int alt) throws Exception {
 long wantDur = track.durationSec > 0 ? track.durationSec * 1000L : -1;
 Map<Long, Cand> byId = new HashMap<>();
 for (String q : hints.queries) {
@@ -2264,7 +2286,7 @@ if (trans != null) p.trans = trans;
 return p;
 } catch (Exception e) { return null; }
 }
-private static LrcPack qqLyrics(Track track, Hints hints, int alt) throws Exception {
+static LrcPack qqLyrics(Track track, Hints hints, int alt) throws Exception {
 List<QCand> pool = qqCandidates(track, hints);
 if (pool.isEmpty()) return null;
 for (int k = 0; k < pool.size(); k++) {
@@ -2302,7 +2324,7 @@ return null;
 }
 
 // ---------------- AMLL TTML（按平台歌曲 ID 查 amll-ttml-db） ----------------
-private static LrcPack amllLyrics(Track track, Hints hints, int alt) throws Exception {
+static LrcPack amllLyrics(Track track, Hints hints, int alt) throws Exception {
 try {
 List<QCand> pool = qqCandidates(track, hints);
 int n = Math.min(pool.size(), 3);
@@ -2556,7 +2578,7 @@ return sb.toString();
 }
 
 /** 歌词缓存上限：目录文件超 1000 个（约 500 首）时删最旧的，防越用越大 */
-private static void trimLyricsDir(File anyInDir) {
+static void trimLyricsDir(File anyInDir) {
 try {
 File dir = anyInDir == null ? null : anyInDir.getParentFile();
 if (dir == null) return;
@@ -2568,7 +2590,7 @@ for (int i = 0; i < excess; i++) fs[i].delete();
 } catch (Exception ignored) {}
 }
 
-private static String readFile(File f) throws Exception {
+static String readFile(File f) throws Exception {
 BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8));
 StringBuilder sb = new StringBuilder();
 String line;
@@ -2577,7 +2599,7 @@ finally { r.close(); }
 return sb.toString();
 }
 
-private static synchronized void writeFile(File f, String content) throws Exception {
+static synchronized void writeFile(File f, String content) throws Exception {
 FileOutputStream out = new FileOutputStream(f);
 out.write(content.getBytes(StandardCharsets.UTF_8));
 out.close();

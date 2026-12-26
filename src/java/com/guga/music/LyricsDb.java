@@ -27,7 +27,7 @@ public class LyricsDb extends SQLiteOpenHelper {
                 @Override protected int sizeOf(String k, Bind v) { return 1; }
             };
 
-    private static synchronized LyricsDb of(Context ctx) {
+    static synchronized LyricsDb of(Context ctx) {
         if (inst == null) inst = new LyricsDb(ctx.getApplicationContext());
         return inst;
     }
@@ -45,6 +45,7 @@ public class LyricsDb extends SQLiteOpenHelper {
 
     /** 表示"查过、确实没有绑定"。LruCache 不能存 null，用它把 miss 也缓存住——
      *  绝大多数歌都没有手动绑定，如果只缓存命中，N+1 查询的问题依然存在。 */
+    static void clearMemory() { CACHE.evictAll(); }
     private static final Bind MISS = new Bind();
 
     /** 取绑定。注意：返回值可能是缓存里的共享对象，**调用方只读，不要修改字段**。 */

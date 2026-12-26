@@ -58,6 +58,11 @@ public class PlayerService extends Service {
     public static PlayerService get() { return inst; }
 
     private MediaPlayer mp;
+    final SessionEffects effects = new SessionEffects(this);
+    int audioSession() {
+        try { return flacActive && flac!=null ? flac.sessionId() : mp.getAudioSessionId(); }
+        catch (RuntimeException e) { return 0; }
+    }
     private long bufferingSince = 0;
     private int lastBufPct = -1;
     private BiliApi api;
@@ -118,7 +123,94 @@ public class PlayerService extends Service {
     private final android.os.Handler watchdog = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable watchdogTask = null;
     private int failStreak = 0;
-    private final Random random = new Random();
+    private final QueueManager shuffle = new QueueManager(new Random());
+    private NextTrack warm;
+    private boolean stopAfter;
+    private long sleepAt;
+    private final Runnable sleepAction = () -> {
+        sleepAt = 0;
+        if (this.preparing) {
+            ++playToken;
+            preparing = false;
+            cancelWatchdog();
+            killTee();
+            killFlac();
+            try { mp.reset(); } catch (Exception ignored) {}
+        }
+        pauseByUser();
+    };
+
+    void sleep(int minutes) {
+        watchdog.removeCallbacks(sleepAction);
+        stopAfter = minutes < 0;
+        sleepAt = minutes > 0 ? android.os.SystemClock.elapsedRealtime() + minutes * 60000L : 0;
+        if (minutes > 0) watchdog.postDelayed(sleepAction, minutes * 60000L);
+        if (minutes != 0) cancelWarm();
+    }
+
+    String timerLabel() {
+        if (stopAfter) return "本曲结束后暂停";
+        if (sleepAt == 0) return "定时关闭";
+        return "剩余 " + Math.max(1,(sleepAt - android.os.SystemClock.elapsedRealtime()+59999)/60000) + " 分钟";
+    }
+
+    void enqueueNext(Track t) {
+        if (t == null) return;
+        if (current() == null) { playQueue(java.util.Collections.singletonList(t),0); return; }
+        synchronized (queue) {
+            shuffle.insertNext(queue.size(),index);
+            queue.add(index+1,t);
+            queueDirty = true;
+        }
+        cancelWarm();
+        persistState();
+        VivoMusicBrowserService.onQueueChanged();
+    }
+
+    boolean allowWarmup() {
+        int option = getSharedPreferences("player",0).getInt("warm",1);
+        return option == 2 || (option == 1 && !isMeteredNet());
+    }
+
+    boolean canTransition(NextTrack n) {
+        return n!=null && n==warm && !n.cancelled && !flacActive && playing && prepared &&
+            focusHeld && !ducked && !stopAfter && !isMeteredNet() && allowWarmup()
+            && n.tier==resolveActiveTier() && getMode()!=MODE_LOOP;
+    }
+
+    boolean prepareTransition(NextTrack n) {
+        int mode=getSharedPreferences("player",0).getInt("transition",-1);
+        if(mode<0 || !canTransition(n) || n.urls.length<3 || !"aac".equals(n.urls[2])
+                || !"aac".equals(curStreamKind)) return false;
+        transition.prepare(mp,n,streamHeaders(),mode);
+        return true;
+    }
+
+    void cancelWarm() {
+        transition.cancel();
+        if (warm != null) warm.cancelled = true;
+        warm = null;
+    }
+
+    private void warmNext() {
+        if (!playing || !prepared || stopAfter || getMode() == MODE_LOOP) return;
+        int left = getDuration() - getPosition();
+        if (left <= 0 || left > 18000 || !allowWarmup()) return;
+        if (sleepAt > 0 && sleepAt <= android.os.SystemClock.elapsedRealtime()+left) return;
+        Track t;
+        synchronized (queue) {
+            if (index < 0 || queue.size() < 2) return;
+            int next = getMode()==MODE_SHUFFLE ? shuffle.peek(queue.size(),index) : index+1;
+            if (next >= queue.size()) return;
+            t = queue.get(next);
+        }
+        int tier = resolveActiveTier();
+        if (warm != null && warm.valid(t,tier)) return;
+        cancelWarm();
+        warm = new NextTrack(t,tier);
+        warm.preload(this,!isMeteredNet(),streamHeaders());
+    }
+
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private AudioManager audioMgr;
     private MediaSession session;
@@ -159,7 +251,8 @@ public class PlayerService extends Service {
     private String sessionArtBvid;
     private boolean sessionArtAlbum = false;
     private String sessionArtFetching;
-    private AudioFocusRequest focusReq;
+    private final AudioFocusManager focusManager=new AudioFocusManager();
+    private final PlaybackEngine transition=new PlaybackEngine(this);
     private boolean focusHeld = false;
     /** 是否正以 mediaPlayback 前台服务运行。Android 17 起不再常驻前台：
      *  只有真正要播放（或加载待播）时才进入前台，暂停/结束/永久失焦时退出。 */
@@ -202,21 +295,9 @@ public class PlayerService extends Service {
         }
     }
 
-    @Override
-    public void onCreate() {
-        super.onCreate();
-        inst = this;
-        Diag.log(this, "服务创建");
-        api = new BiliApi(getApplicationContext());
-        history = new HistoryDb(getApplicationContext());
-        statsDb = new StatsDb(getApplicationContext());
-        audioMgr = (AudioManager) getSystemService(AUDIO_SERVICE);
-        mp = new MediaPlayer();
-        mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
-        mp.setAudioAttributes(new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+    private void bindPlayer() {
         mp.setOnPreparedListener(m -> {
+            if(m!=mp) return;
             prepared = true;
             handlingError = false;
             Diag.log(this, "✔ 已就绪开播");
@@ -272,7 +353,7 @@ public class PlayerService extends Service {
             try { preparedPosMs = m.getCurrentPosition(); } catch (Exception ignored) { preparedPosMs = 0; }
             updateNotification();
         });
-        mp.setOnCompletionListener(m -> onComplete());
+        mp.setOnCompletionListener(m -> { if(m==mp) onComplete(); });
         // 缓冲取证：播放中途网络跟不上时 MediaPlayer 会发 BUFFERING_START/END，原先没人记录、
         // 卡顿无据可查。现在写进播放诊断（开始位置、停顿时长、结束时缓冲百分比）
         mp.setOnInfoListener((m, what, extra) -> {
@@ -292,6 +373,8 @@ public class PlayerService extends Service {
         });
         mp.setOnBufferingUpdateListener((m, percent) -> lastBufPct = percent);
         mp.setOnErrorListener((m, what, extra) -> {
+            if(m!=mp) return true;
+            cancelWarm();
             // FLAC 软解播放中 MediaPlayer 是空闲的：它若迟发报错（多为上一首残留），
             // 与当前发声引擎无关，直接吞掉，绝不能让它触发恢复链误杀软解播放
             if (flacActive) {
@@ -381,6 +464,73 @@ public class PlayerService extends Service {
             onPlayError("播放失败（错误码 " + what + "/" + extra + "），已自动跳下一首");
             return true;
         });
+    }
+
+    private boolean advancePrepared() {
+        NextTrack n=warm;
+        if(!canTransition(n)) return false;
+        int mode=getMode();
+        synchronized(queue) {
+            int next=mode==MODE_SHUFFLE?shuffle.peek(queue.size(),index):index+1;
+            if(next<0 || next>=queue.size() || queue.get(next)!=n.source) return false;
+            MediaPlayer successor=transition.take(n);
+            if(successor==null) return false;
+            flushTraffic();
+            flushStats();
+            index=mode==MODE_SHUFFLE?shuffle.next(queue.size(),index):next;
+            MediaPlayer old=mp;
+            mp=successor;
+            bindPlayer();
+            old.release();
+        }
+        ++playToken;
+        ++fetchSeq;
+        killTee();
+        cancelWarm();
+        cancelWatchdog();
+        Track t=n.source;
+        t.cid=n.resolved.cid;
+        t.durationSec=n.resolved.durationSec;
+        queueDirty=true;
+        activeTier=n.tier;
+        actualTier=-1;
+        if(n.urls.length>3) try { actualTier=Integer.parseInt(n.urls[3]); } catch(Exception ignored) {}
+        availTiers=null;
+        curStreamKind="aac";
+        curCacheKey=null;
+        lastPlayUrl=n.urls[0];
+        backupUrl=n.urls.length>1?n.urls[1]:null;
+        refetchTrack=t;
+        backupTried=refetchTried=curFromCache=handlingError=downgradeTried=downgradeShield=false;
+        noTee=true;
+        failStreak=0;
+        preparedGen=++streamGen;
+        preparedAtMs=System.currentTimeMillis();
+        preparedPosMs=getPosition();
+        history.add(t);
+        statPlay(t);
+        fireTrack(t);
+        setPlaying(true);
+        persistState();
+        updateNotification();
+        return true;
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        inst = this;
+        Diag.log(this, "服务创建");
+        api = new BiliApi(getApplicationContext());
+        history = new HistoryDb(getApplicationContext());
+        statsDb = new StatsDb(getApplicationContext());
+        audioMgr = (AudioManager) getSystemService(AUDIO_SERVICE);
+        mp = new MediaPlayer();
+        mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
+        mp.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+        bindPlayer();
         watchdog.postDelayed(trafficTicker, 1000);
         initSession();
         // 歌词匹配到原歌名/歌手后（含手动锁定/换一版/解锁）：通知栏、媒体会话与悬浮岛即时跟着换
@@ -511,6 +661,7 @@ public class PlayerService extends Service {
     private final Runnable trafficTicker = new Runnable() {
         @Override public void run() {
             try {
+                warmNext();
                 if (islandYield && !playing && !otherAudioActive()) {
                     islandYield = false;
                     Diag.log(PlayerService.this, "🫧 对方已停播（未归还焦点），悬浮岛自动恢复");
@@ -598,6 +749,7 @@ public class PlayerService extends Service {
         try { return prepared ? mp.getDuration() : 0; } catch (Exception e) { return 0; }
     }
     public void seekTo(int ms) {
+        cancelWarm();
         if (ms < 0) ms = 0;
         // seekTo 可能异步完成：用目标位置立即更新面板，而不是读到跳转前的进度。
         if (flacActive && flac != null) {
@@ -625,6 +777,7 @@ public class PlayerService extends Service {
         // 与 getQueue() 共用 queue 作为锁：小部件 Binder 线程正在拷贝队列做分页时，
         // 不能让它看到 clear() 之后、addAll() 之前的半空状态
         synchronized (queue) {
+            shuffle.reset();
             queue.clear();
             for (Track t : tracks) if (t != null) queue.add(t);
             queueDirty = true;
@@ -654,6 +807,7 @@ public class PlayerService extends Service {
     public void playAt(int i) {
         synchronized (queue) {
             if (i < 0 || i >= queue.size()) return;
+            shuffle.reset();
             index = i;
         }
         startTrack();
@@ -666,6 +820,7 @@ public class PlayerService extends Service {
                 sendVivoError("vivomusicmix.media.action.GET_LIST", 201);
                 return;
             }
+            shuffle.reset();
             index = target;
         }
         startTrack();
@@ -737,6 +892,7 @@ public class PlayerService extends Service {
 
     /** 暂停当前播放引擎并同步状态（不处理焦点/前台；由调用方决定是否退出前台）。 */
     private void pauseEngine() {
+        cancelWarm();
         try {
             if (flacActive && flac != null) flac.pause();
             else if (prepared) mp.pause();
@@ -753,9 +909,7 @@ public class PlayerService extends Service {
             int size = queue.size();
             if (size == 0) return;
             if (mode == MODE_SHUFFLE && size > 1) {
-                int n;
-                do { n = random.nextInt(size); } while (n == index);
-                index = n;
+                index = shuffle.next(size,index);
             } else {
                 index++;
                 if (index >= size) {
@@ -774,10 +928,11 @@ public class PlayerService extends Service {
     }
 
     public void prev() {
-        if (getPosition() > 3000) { seekTo(0); return; }
+        if (getMode() != MODE_SHUFFLE && getPosition() > 3000) { seekTo(0); return; }
         synchronized (queue) {
             if (queue.isEmpty()) return;
             if (index < 0 || index >= queue.size()) index = 0;
+            else if (getMode()==MODE_SHUFFLE) index = shuffle.previous(queue.size(), index);
             else index = (index - 1 + queue.size()) % queue.size();
         }
         startTrack();
@@ -785,6 +940,7 @@ public class PlayerService extends Service {
 
     // ---------------- 内部 ----------------
     private void startTrack() {
+        transition.cancel();
         final Track t = current();
         if (t == null) return;
         // 开播前置门槛（Android 17 后台音频强化）：先进入 mediaPlayback 前台服务、再拿音频焦点。
@@ -816,6 +972,14 @@ public class PlayerService extends Service {
         curFromCache = false;
         noTee = false;
         activeTier = resolveActiveTier();
+        if (warm != null) {
+            if (!warm.valid(t,activeTier) || warm.urls == null || !allowWarmup()) cancelWarm();
+            else if (t.cid == 0) {
+                t.cid = warm.resolved.cid;
+                t.durationSec = warm.resolved.durationSec;
+                queueDirty = true;
+            }
+        }
         ImgLoader.meteredSmall = isMeteredNet();
         curStreamKind = "aac";
         actualTier = -1;
@@ -870,7 +1034,9 @@ public class PlayerService extends Service {
         prepareStartAt = System.currentTimeMillis();
         final long fetchStart = System.currentTimeMillis();
         final int seq = ++fetchSeq;
-        api.playUrl(t, activeTier, new BiliApi.Cb<String[]>() {
+        final NextTrack cached = warm != null && warm.valid(t,activeTier) && warm.urls != null ? warm : null;
+        cancelWarm();
+        BiliApi.Cb<String[]> callback = new BiliApi.Cb<String[]>() {
             @Override public void onOk(String[] urls) {
                 if (token != playToken || seq != fetchSeq) return;
                 if (urls == null || urls.length == 0 || urls[0] == null || urls[0].isEmpty()) {
@@ -931,7 +1097,7 @@ public class PlayerService extends Service {
                                     Diag.log(PlayerService.this, "💾 已缓存（再播/循环 0 流量）：" + t.title);
                                 }
                                 @Override public void onFail() {}
-                            });
+                            }, cached);
                     if (flacKind) { startFlac(t, token, curTee, null); return; }
                     if (tryStreamTee(curTee)) return;
                     killTee();
@@ -954,7 +1120,9 @@ public class PlayerService extends Service {
                 preparing = false;
                 onPlayError(msg);
             }
-        });
+        };
+        if (cached != null) callback.onOk(cached.urls);
+        else api.playUrl(t,activeTier,callback);
     }
 
     private Map<String, String> streamHeaders() {
@@ -1128,9 +1296,9 @@ public class PlayerService extends Service {
         try {
             android.net.ConnectivityManager cm =
                     (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-            return cm != null && cm.isActiveNetworkMetered();
+            return cm == null || cm.isActiveNetworkMetered();
         } catch (Exception e) {
-            return false;
+            return true;
         }
     }
 
@@ -1372,7 +1540,10 @@ public class PlayerService extends Service {
     }
 
     private void onComplete() {
+        if(advancePrepared()) return;
+        transition.cancel();
         setPlaying(false);
+        if (stopAfter) { sleep(0); prepared=false; finishPlayback(); return; }
         if (getMode() == MODE_LOOP) {
             startTrack();
         } else {
@@ -1390,7 +1561,7 @@ public class PlayerService extends Service {
         synchronized (queue) {
             int size = queue.size();
             if (failStreak < size && size > 1) {
-                index = (index + 1) % size;
+                index = getMode()==MODE_SHUFFLE ? shuffle.next(size,index) : (index+1)%size;
                 skip = true;
             }
         }
@@ -1405,6 +1576,7 @@ public class PlayerService extends Service {
 
     private void setPlaying(boolean p) {
         playing = p;
+        if (p) try { effects.attach(audioSession()); } catch (RuntimeException ignored) {}
         if (p && islandYield) {
             islandYield = false;
             refreshIsland();
@@ -1474,6 +1646,7 @@ public class PlayerService extends Service {
                 resumeOnFocusGain = true;   // 准备期间临时失焦：就绪后先不自动播，等 GAIN
             }
         } else if (f == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            cancelWarm();
             try { mp.setVolume(0.2f, 0.2f); ducked = true; } catch (Exception ignored) {}
         } else if (f == AudioManager.AUDIOFOCUS_LOSS) {
             focusHeld = false;
@@ -1491,17 +1664,6 @@ public class PlayerService extends Service {
         }
     };
 
-    private void ensureFocusRequest() {
-        // minSdk 27：AudioFocusRequest 是 API 26 引入的，不再需要低版本兜底
-        if (focusReq != null) return;
-        focusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                .setOnAudioFocusChangeListener(focusListener)
-                .build();
-    }
-
     /** 只用同一个焦点请求对象、且持有焦点时绝不重复申请
      *  （旧版每次播放都新建请求，vivo 会把旧请求当成"别的App"通知失焦，
      *   导致程序自己暂停自己——日志里的连环"焦点被抢"就是这么来的）。
@@ -1511,9 +1673,7 @@ public class PlayerService extends Service {
         if (audioMgr == null) return false;
         if (focusHeld) return true;
         try {
-            ensureFocusRequest();
-            int r = audioMgr.requestAudioFocus(focusReq);
-            if (r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            if (focusManager.acquire(audioMgr,focusListener)) {
                 focusHeld = true;
                 if (islandYield) {
                     islandYield = false;
@@ -1522,7 +1682,7 @@ public class PlayerService extends Service {
                 }
                 return true;
             }
-            Diag.log(this, "🎧 音频焦点申请被拒（result=" + r + "）——后台播放受限（Android 17 需前台/用户操作触发）");
+            Diag.log(this, "🎧 音频焦点申请被拒——后台播放受限（Android 17 需前台/用户操作触发）");
         } catch (Exception e) {
             Diag.log(this, "🎧 音频焦点申请异常：" + e);
         }
@@ -1533,7 +1693,7 @@ public class PlayerService extends Service {
     private void abandonFocus() {
         resumeOnFocusGain = false;
         try {
-            if (focusReq != null && audioMgr != null) audioMgr.abandonAudioFocusRequest(focusReq);
+            focusManager.abandon(audioMgr);
         } catch (Exception ignored) {}
         focusHeld = false;
     }
@@ -1738,6 +1898,8 @@ public class PlayerService extends Service {
      *  （onCustomAction）还是从 App 播放页点按钮（cycleMode）改的，都必须重发会话元数据，
      *  否则小部件一直停在旧模式、按钮看着像「点了没反应」。 */
     public void setMode(int m) {
+        cancelWarm();
+        synchronized (queue) { shuffle.reset(); }
         m = ((m % 3) + 3) % 3;
         getSharedPreferences("player", MODE_PRIVATE).edit().putInt("mode", m).apply();
         publishMetadata();
@@ -1838,6 +2000,9 @@ public class PlayerService extends Service {
             b.putString(VIVO_KEY_LRC_TEXT, lines == null ? "" : vivoLrcText);
             boolean validIdx = lines != null && vivoLrcIdx >= 0 && vivoLrcIdx < lines.size();
             b.putString(VIVO_KEY_LRC_CURRENT, validIdx ? lines.get(vivoLrcIdx).text : "");
+            Track widgetTrack=current();
+            LyricWidget.show(this,widgetTrack==null?"Apollo":Lyrics.displayName(this,widgetTrack),
+                validIdx?lines.get(vivoLrcIdx).text:"点此打开播放器");
             b.putInt(VIVO_KEY_LRC_INDEX, validIdx ? vivoLrcIdx : -1);
             // 与 metadata 的 MEDIA_ID 同口径：面板靠它确认"这份歌词属于当前这首歌"
             b.putString(VIVO_KEY_LRC_ID, VivoMusicBrowserService.currentMediaId(index, current()));
@@ -1941,9 +2106,7 @@ public class PlayerService extends Service {
      *  跟系统原子岛无关，是自家悬浮窗仿制品。 */
     public void refreshIsland() {
         try {
-            boolean want = getSharedPreferences("player", MODE_PRIVATE).getBoolean("float_island", false)
-                    && android.provider.Settings.canDrawOverlays(this)
-                    && current() != null && GugaApp.startedCount == 0 && !islandYield;
+            boolean want = overlays.visible("float_island",current(),false,islandYield);
             if (!want) {
                 if (islandShown && islandView != null && islandWm != null) {
                     try { islandWm.removeView(islandView); } catch (Exception ignored) {}
@@ -2271,6 +2434,7 @@ public class PlayerService extends Service {
     }
 
     // ---------------- 状态栏歌词 ----------------
+    private final OverlayController overlays=new OverlayController(this);
     private boolean sbPreview;
     /** 状态栏歌词设置页打开时置真：App 在前台也显示歌词条，供实时预览 */
     public void setSbPreview(boolean on) { sbPreview = on; refreshSbLyrics(); }
@@ -2280,9 +2444,7 @@ public class PlayerService extends Service {
     public void refreshSbLyrics() {
         try {
             Track t = current();
-            boolean want = getSharedPreferences("player", MODE_PRIVATE).getBoolean("status_lyrics", false)
-                    && android.provider.Settings.canDrawOverlays(this)
-                    && t != null && (GugaApp.startedCount == 0 || sbPreview) && !islandYield;
+            boolean want = overlays.visible("status_lyrics",t,sbPreview,islandYield);
             if (!want) { hideSb(); return; }
             if (t.bvid != null && !t.bvid.equals(sbBvid) && !t.bvid.equals(sbLoadingBvid)) {
                 hideSb();
@@ -2375,21 +2537,7 @@ public class PlayerService extends Service {
     }
 
     /** 按二级设置刷新歌词条样式：字号、字体颜色（跟随封面或预设）、背景透明度 */
-    private void applySbStyle() {
-        if (sbView == null) return;
-        android.content.SharedPreferences sp2 = getSharedPreferences("player", MODE_PRIVATE);
-        // 偏好值可能来自旧版本/异常写入：全部夹到合法区间，避免字号过大、alpha 溢出串色
-        int fontSp = Math.max(8, Math.min(48, sp2.getInt("sb_font_sp", 13)));
-        sbView.setTextSize(fontSp);
-        int col = sp2.getBoolean("sb_follow", true) ? lastCoverColor
-                : sp2.getInt("sb_color", 0xFF00E676);
-        sbView.setTextColor(col);
-        int bgA = Math.max(0, Math.min(100, sp2.getInt("sb_bg_alpha", 0)));
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(android.graphics.Color.argb(bgA * 255 / 100, 0, 0, 0));
-        bg.setCornerRadius(999f);
-        sbView.setBackground(bg);
-    }
+    private void applySbStyle() { overlays.style(sbView,lastCoverColor); }
 
     private int sbWantY() {
         float d = getResources().getDisplayMetrics().density;
@@ -2658,6 +2806,7 @@ public class PlayerService extends Service {
      *  这里不主动 stopSelf：前台界面（迷你播放条/播放页）仍持有本服务引用，保留普通后台服务
      *  让用户能再点播放；应用退到后台后系统会按后台服务策略回收，期间无前台服务、无通知、无声。 */
     private void finishPlayback() {
+        transition.cancel();
         failStreak = 0;
         setPlaying(false);
         abandonFocus();
@@ -2701,6 +2850,8 @@ public class PlayerService extends Service {
 
     @Override
     public void onDestroy() {
+        sleep(0);
+        cancelWarm();
         Diag.log(this, "⚠️ 服务被销毁（多半是系统杀后台）");
         // 服务没了就把自循环任务全停掉：trafficTicker / sbTicker / 看门狗都是每秒或每 3 秒
         // 自己重新投递的，不清会永久持有已销毁的 Service，还会继续虚增流量与播放统计
@@ -2748,8 +2899,10 @@ public class PlayerService extends Service {
         hideSb();
         try { if (session != null) { session.setActive(false); session.release(); } } catch (Exception ignored) {}
         killFlac();
+        effects.release();
         try { mp.release(); } catch (Exception ignored) {}
         inst = null;
+        LyricWidget.show(this,"Apollo","点此打开播放器");
         super.onDestroy();
     }
 }
