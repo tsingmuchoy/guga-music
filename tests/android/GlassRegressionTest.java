@@ -91,7 +91,7 @@ public final class GlassRegressionTest extends Instrumentation {
             // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
             //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
             for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
-            result.putString("stream", "PASS: listening tools, visibility, exception cleanup, rebind, detach, adaptive control layout, shader, import and lyric limits, romanization cache, playback lyrics, Vivo queue identity, scrolling glass, queue edge and glass coverage, optical clarity and dispersion, theme picker, theme screenshots\n");
+            result.putString("stream", "PASS: visibility, listening tools, themed menus, exception cleanup, rebind, detach, adaptive control layout, shader, import and lyric limits, romanization cache, playback lyrics, Vivo queue identity, scrolling glass, queue edge and glass coverage, optical clarity and dispersion, theme picker, theme screenshots\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "FAIL: " + android.util.Log.getStackTraceString(error));
@@ -1133,9 +1133,22 @@ public final class GlassRegressionTest extends Instrumentation {
         }
     }
 
-    private void testThemedDialogs(Activity activity, String id) {
+    private void testThemedDialogs(Activity activity, String id) throws Exception {
         android.app.AlertDialog[] d = new android.app.AlertDialog[1];
         int[] picked = {-1};
+        if ("glass".equals(id) || "paper".equals(id)) {
+            String[] labels=ListeningTools.menuLabels("定时关闭");
+            check("视频评论".equals(labels[1]),"comments shortcut");
+            onMainChecked(() -> d[0]=UiDialog.menu(activity,"播放工具",labels,i -> picked[0]=i));
+            try {
+                waitForIdleSync();
+                Thread.sleep(400);
+                Bitmap frame=getUiAutomation().takeScreenshot();
+                check(frame!=null,"no menu screenshot");
+                try { saveGlassFrame(activity,"menu-"+id,frame); }
+                finally { frame.recycle(); }
+            } finally { runOnMainSync(() -> d[0].dismiss()); }
+        }
         String[] items = new String[100];
         for (int i=0; i<items.length; i++) items[i]="分 P "+i;
         onMainChecked(() -> d[0]=UiDialog.menu(activity,"播放工具",items,i -> picked[0]=i));

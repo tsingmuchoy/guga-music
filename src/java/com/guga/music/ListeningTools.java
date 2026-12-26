@@ -97,26 +97,31 @@ final class ListeningTools {
             }).setNegativeButton("取消",null).show();
     }
 
+    static String[] menuLabels(String timer) {
+        return new String[]{
+            "歌曲操作与分 P","视频评论",timer,"下一首预加载","智能歌单","整理当前队列的歌名",
+            "年度听歌报告","备份与恢复","横屏大按钮","音效与均衡器","封面取色背景","歌曲衔接"};
+    }
+
     static void menu(PlayerActivity a) {
         PlayerService s=PlayerService.get();
         if (s==null || s.current()==null) return;
         Track t=s.current();
         String album=album(a,t);
-        UiDialog.menu(a,album.isEmpty()?"播放工具":album,new String[]{
-            "歌曲操作与分 P",s.timerLabel(),"下一首预加载","智能歌单","整理当前队列的歌名",
-            "年度听歌报告","备份与恢复","横屏大按钮","音效与均衡器","封面取色背景","歌曲衔接","视频评论"},i -> {
+        UiDialog.menu(a,album.isEmpty()?"播放工具":album,menuLabels(s.timerLabel()),i -> {
             switch(i) {
                 case 0: song(a,t); break;
-                case 1: UiDialog.menu(a,"定时关闭",new String[]{"关闭定时","本曲结束","15 分钟","30 分钟","60 分钟","90 分钟"},k->{
+                case 1: SongComments.open(a,t,1); break;
+                case 2: UiDialog.menu(a,"定时关闭",new String[]{"关闭定时","本曲结束","15 分钟","30 分钟","60 分钟","90 分钟"},k->{
                     s.sleep(new int[]{0,-1,15,30,60,90}[k]);
                     toast(a,k==0?"已取消定时":s.timerLabel());
                 }); break;
-                case 2: UiDialog.menu(a,"预加载 · 默认仅非计费网络",new String[]{"关闭","仅非计费网络","允许流量下预取地址、封面和歌词"},k->{
+                case 3: UiDialog.menu(a,"预加载 · 默认仅非计费网络",new String[]{"关闭","仅非计费网络","允许流量下预取地址、封面和歌词"},k->{
                     a.getSharedPreferences("player",0).edit().putInt("warm",k).apply();
                     s.cancelWarm();
                 }); break;
-                case 3: UiDialog.menu(a,"智能歌单",new String[]{"近 30 天常听","30 天没听的本地歌曲","最近加入本地歌单"},k->report(a,s,k)); break;
-                case 4: {
+                case 4: UiDialog.menu(a,"智能歌单",new String[]{"近 30 天常听","30 天没听的本地歌曲","最近加入本地歌单"},k->report(a,s,k)); break;
+                case 5: {
                     List<Track> queue=s.getQueue();
                     UiDialog.confirm(a,"整理 "+queue.size()+" 首歌曲？","仅补充未锁定的歌名和歌手，保留原始视频信息。","整理",()->IO.execute(()->{
                         SharedPreferences.Editor ed=info(a).edit();
@@ -130,25 +135,24 @@ final class ListeningTools {
                     }));
                     break;
                 }
-                case 5: report(a,s,3); break;
-                case 6: ApolloBackup.choose(a); break;
-                case 7: a.startActivity(new Intent(a,DriveActivity.class)); break;
-                case 8: s.effects.show(a,s.audioSession()); break;
-                case 9:
+                case 6: report(a,s,3); break;
+                case 7: ApolloBackup.choose(a); break;
+                case 8: a.startActivity(new Intent(a,DriveActivity.class)); break;
+                case 9: s.effects.show(a,s.audioSession()); break;
+                case 10:
                     SharedPreferences prefs=a.getSharedPreferences("player",0);
                     boolean on=!prefs.getBoolean("tint",false);
                     prefs.edit().putBoolean("tint",on).apply();
                     toast(a,on?"已开启取色":"已恢复主题背景");
                     a.recreate();
                     break;
-                case 10:
+                case 11:
                     UiDialog.menu(a,"非计费网络 · AAC 转 AAC",new String[]{"普通播放","无缝衔接","交叉淡化 2 秒","交叉淡化 5 秒"},k->{
                         a.getSharedPreferences("player",0).edit().putInt("transition",new int[]{-1,0,2000,5000}[k]).apply();
                         s.cancelWarm();
                         ListeningTools.toast(a,k==0?"已关闭衔接":"需要开启预加载，其他格式自动回退");
                     });
                     break;
-                case 11: SongComments.open(a,t,1); break;
             }
         });
     }
