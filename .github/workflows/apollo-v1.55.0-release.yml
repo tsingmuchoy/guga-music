@@ -1,0 +1,64 @@
+name: Prepare verified Apollo v1.55.0
+on:
+  push:
+    branches: [release/apollo-v1.55.0]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      TARGET: 273dfd7726689a3a0cc45cc1544948afc72ed18a
+      ANDROID_SDK: /usr/local/lib/android/sdk
+      BT_VER: 37.0.0
+      PLAT_VER: '36'
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Build aligned unsigned APK and verify update baseline
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          test "$(git rev-parse 'HEAD^{tree}')" = "28c7e04ca1d866e5ccef22f1cfe73a8eabb64a69"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.54.17
+          test "$(gh api "repos/$GH_REPO/actions/runs/51987909143" --jq .conclusion)" = success
+          sdkmanager 'platforms;android-36' 'build-tools;37.0.0' >/dev/null
+          bt="$ANDROID_SDK/build-tools/$BT_VER"
+          gh release download v1.54.17 -p guga-music-v1.54.17.apk
+          echo '4d140a79163a619e3fc18647b468b46f701e61169450b291819b4eebfc296866  guga-music-v1.54.17.apk' | sha256sum -c -
+          "$bt/apksigner" verify --print-certs guga-music-v1.54.17.apk > previous.cert
+          grep 'certificate SHA-256 digest: 11ac33be2fc38688110606e2a56afc975209573af23aea7c3e93489fed50f6c8$' previous.cert
+          "$bt/aapt2" dump badging guga-music-v1.54.17.apk > previous.txt
+          head -1 previous.txt
+          old=$(sed -n "s/^package: name='com.guga.music' versionCode='\([0-9]*\)'.*/\1/p" previous.txt)
+          test "$old" -ge 177
+          code=$((old+1))
+          bash build.sh "$code" 1.55.0
+          mkdir candidate
+          file=candidate/guga-music-v1.55.0-unsigned.apk
+          cp build-manual/app-aligned.apk "$file"
+          "$bt/zipalign" -c 4 "$file"
+          "$bt/aapt2" dump badging "$file" > candidate/badging.txt
+          grep -F "package: name='com.guga.music' versionCode='$code' versionName='1.55.0'" candidate/badging.txt
+          (cd candidate && sha256sum *.apk | tee SHA256SUMS.txt)
+          echo "$TARGET" > candidate/source.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apollo-1.55.0-for-signing
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
