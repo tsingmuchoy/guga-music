@@ -792,7 +792,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
                 int color=bmp.getPixel(bmp.getWidth()/2,bmp.getHeight()/2);
                 View dim=findViewById(R.id.playerBackdropDim);
                 dim.setBackground(new android.graphics.drawable.GradientDrawable(
-                    android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{color,0xff131620}));
+                    android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{color,ThemeUtil.color(this,R.attr.gBg)}));
                 dim.setAlpha(0.42f);
             } catch (RuntimeException ignored) {}
         });

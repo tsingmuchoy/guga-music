@@ -18,15 +18,16 @@ public final class DriveActivity extends Activity {
     };
     protected void onCreate(android.os.Bundle b){
         super.onCreate(b);
+        ThemeUtil.apply(this);
         LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(0xff101820);
+        root.setBackgroundColor(ThemeUtil.color(this,R.attr.gBg));
         root.setPadding(48,28,48,28);
         title=new TextView(this);
         title.setGravity(Gravity.CENTER);
         title.setTextSize(28);
-        title.setTextColor(0xffffffff);
+        title.setTextColor(ThemeUtil.color(this,R.attr.gTextPri));
         title.setSingleLine();
         root.addView(title,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout controls=new LinearLayout(this);
@@ -48,7 +49,9 @@ public final class DriveActivity extends Activity {
             controls.addView(button,new LinearLayout.LayoutParams(0,-1,1));
         }
         root.addView(controls,new LinearLayout.LayoutParams(-1,0,1));
+        UiDialog.style(this,controls);
         setContentView(root);
+        GlassTheme.bindActivity(this);
     }
     protected void onStart(){super.onStart();update.run();}
     protected void onStop(){title.removeCallbacks(update);super.onStop();}

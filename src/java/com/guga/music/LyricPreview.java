@@ -32,6 +32,7 @@ final class LyricPreview {
 
     void bind(AlertDialog dialog,TextView view,List<Lyrics.Line> lines,String key) {
         if(!same() || !key.equals(track.bvid)) return;
+        view.setLinkTextColor(ThemeUtil.color(view.getContext(),R.attr.gAccent));
         SpannableStringBuilder content=new SpannableStringBuilder("点歌词用当前歌曲试听 8 秒，结束后回到原进度\n\n");
         for(Lyrics.Line line:lines) {
             int start=content.length();

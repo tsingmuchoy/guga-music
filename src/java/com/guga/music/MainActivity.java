@@ -132,7 +132,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             int generation = folderRequest;
             android.widget.EditText input = new android.widget.EditText(this);
             input.setText(folderFilter);
-            new AlertDialog.Builder(this).setTitle("搜索收藏夹 · 留空显示全部").setView(input)
+            new UiDialog.Panel(this,"搜索收藏夹 · 留空显示全部").setView(input)
                 .setPositiveButton("搜索",(d,w) -> {
                     if (generation != folderRequest) return;
                     folderFilter = input.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);

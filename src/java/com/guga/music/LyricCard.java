@@ -21,23 +21,25 @@ final class LyricCard {
     static void save(LyricsActivity a,Uri uri) {
         String words=a.cardText, title=a.cardTitle;
         if(words==null) { ListeningTools.toast(a,"请重新选择歌词"); return; }
+        ThemeUtil.Def theme=ThemeUtil.effective(a);
+        int accent=ThemeUtil.color(a,R.attr.gAccent), text=ThemeUtil.color(a,R.attr.gTextPri);
         ImgLoader.loadBitmap(a.cardCover,cover->ListeningTools.IO.execute(()->{
             try {
                 Bitmap out=Bitmap.createBitmap(1080,1350,Bitmap.Config.ARGB_8888);
                 Canvas c=new Canvas(out);
                 Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
-                p.setShader(new LinearGradient(0,0,1080,1350,0xff163d42,0xff101826,Shader.TileMode.CLAMP));
+                p.setShader(new LinearGradient(0,0,1080,1350,theme.surface,theme.bg,Shader.TileMode.CLAMP));
                 c.drawPaint(p);
                 p.setShader(null);
                 if(cover!=null && !cover.isRecycled()) {
                     int x=cover.getWidth()/2,y=cover.getHeight()/2,r=Math.min(x,y);
                     c.drawBitmap(cover,new Rect(x-r,y-r,x+r,y+r),new Rect(92,98,356,362),p);
                 }
-                p.setColor(0xff89dace);
+                p.setColor(accent);
                 p.setTextSize(42);
                 c.drawText("APOLLO",808,156,p);
-                draw(c,words,92,464,60,8,0xfffaf8ee);
-                draw(c,title,92,1140,34,2,0xff89dace);
+                draw(c,words,92,464,60,8,text);
+                draw(c,title,92,1140,34,2,accent);
                 try(OutputStream stream=a.getContentResolver().openOutputStream(uri,"wt")) {
                     if(!out.compress(Bitmap.CompressFormat.PNG,100,stream)) throw new IOException();
                 } finally { out.recycle(); }

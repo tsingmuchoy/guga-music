@@ -104,9 +104,7 @@ final class SessionEffects {
                     });
                     box.addView(bar);
                 }
-                ScrollView view=new ScrollView(a);
-                view.addView(box);
-                new AlertDialog.Builder(a).setTitle("均衡器").setView(view).setPositiveButton("完成",null).show();
+                new UiDialog.Panel(a,"均衡器").setView(box).setPositiveButton("完成",null).show();
             } catch(RuntimeException e) { ListeningTools.toast(a,"当前音效不可用"); }
         });
     }

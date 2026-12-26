@@ -35,11 +35,11 @@ final class ListeningTools {
                     if (parts.isEmpty()) { toast(a,"没有可用分 P"); return; }
                     String[] names=new String[parts.size()];
                     for(int j=0;j<names.length;j++) names[j]="P"+(j+1)+"  "+parts.get(j).title;
-                    new AlertDialog.Builder(a).setTitle("从选中分 P 连播").setItems(names,(d,k)->{
+                    UiDialog.menu(a,"从选中分 P 连播",names,k->{
                         PlayerService s=PlayerService.get();
                         if(s!=null) s.playQueue(parts,k);
                         else toast(a,"请先启动播放服务");
-                    }).show();
+                    });
                 }
             });
             if(i==4) SongComments.open(a,t,1);
@@ -49,8 +49,6 @@ final class ListeningTools {
     private static void edit(Activity a,Track t) {
         LinearLayout box=new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        int pad=(int)(20*a.getResources().getDisplayMetrics().density);
-        box.setPadding(pad,0,pad,0);
         String[] keys={"t_","a_","album_"};
         String[] hints={"歌曲名","歌手","专辑"};
         String[] values={Lyrics.displayName(a,t),Lyrics.displayArtist(a,t),album(a,t)};
@@ -80,7 +78,7 @@ final class ListeningTools {
                 });
             });
         });
-        new AlertDialog.Builder(a).setTitle("歌曲信息").setView(box)
+        new UiDialog.Panel(a,"歌曲信息").setView(box)
             .setPositiveButton("保存并锁定",(d,w)->{
                 SharedPreferences.Editor ed=info(a).edit();
                 for(int i=0;i<3;i++) {
@@ -106,7 +104,7 @@ final class ListeningTools {
         String album=album(a,t);
         UiDialog.menu(a,album.isEmpty()?"播放工具":album,new String[]{
             "歌曲操作与分 P",s.timerLabel(),"下一首预加载","智能歌单","整理当前队列的歌名",
-            "年度听歌报告","备份与恢复","横屏大按钮","音效与均衡器","封面取色背景","歌曲衔接"},i -> {
+            "年度听歌报告","备份与恢复","横屏大按钮","音效与均衡器","封面取色背景","歌曲衔接","视频评论"},i -> {
             switch(i) {
                 case 0: song(a,t); break;
                 case 1: UiDialog.menu(a,"定时关闭",new String[]{"关闭定时","本曲结束","15 分钟","30 分钟","60 分钟","90 分钟"},k->{
@@ -149,6 +147,8 @@ final class ListeningTools {
                         s.cancelWarm();
                         ListeningTools.toast(a,k==0?"已关闭衔接":"需要开启预加载，其他格式自动回退");
                     });
+                    break;
+                case 11: SongComments.open(a,t,1); break;
             }
         });
     }
@@ -166,7 +166,7 @@ final class ListeningTools {
                     StringBuilder b=new StringBuilder("累计听歌 "+sum.seconds/60+" 分钟 · "+sum.plays+" 次\n涉及 "+sum.tracks+" 个视频\n");
                     int n=0;
                     for(StatsDb.Row r:db.top(start,end,10)) b.append("\n").append(++n).append("   ").append(r.title).append(" · ").append(r.plays).append(" 次");
-                    a.runOnUiThread(()->{if(alive(a)) new AlertDialog.Builder(a).setTitle(end.substring(0,4)+" 年的听歌记录")
+                    a.runOnUiThread(()->{if(alive(a)) new UiDialog.Panel(a,end.substring(0,4)+" 年的听歌记录")
                         .setMessage(b.toString()).setPositiveButton("关闭",null).show();});
                     return;
                 }
@@ -193,9 +193,9 @@ final class ListeningTools {
                     if(items.isEmpty()) { toast(a,"还没有符合条件的歌曲"); return; }
                     String[] names=new String[items.size()];
                     for(int i=0;i<names.length;i++) names[i]=title(a,items.get(i));
-                    new AlertDialog.Builder(a).setTitle("选一首开始播放").setItems(names,(d,k)->{
+                    UiDialog.menu(a,"选一首开始播放",names,k->{
                         if(s==PlayerService.get()) s.playQueue(items,k);
-                    }).show();
+                    });
                 });
             } catch(Exception e) { a.runOnUiThread(()->toast(a,"无法读取记录")); }
             finally { db.close(); local.close(); }

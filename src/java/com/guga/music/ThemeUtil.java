@@ -92,6 +92,7 @@ public class ThemeUtil {
 
     public static void setTheme(Context c, String id) {
         prefs(c).edit().putString("theme_id", normalizeId(id)).putBoolean("theme_dirty", true).apply();
+        LyricWidget.refresh(c);
     }
 
     public static boolean consumeDirty(Context c) {

@@ -1133,6 +1133,40 @@ public final class GlassRegressionTest extends Instrumentation {
         }
     }
 
+    private void testThemedDialogs(Activity activity, String id) {
+        android.app.AlertDialog[] d = new android.app.AlertDialog[1];
+        int[] picked = {-1};
+        String[] items = new String[100];
+        for (int i=0; i<items.length; i++) items[i]="分 P "+i;
+        onMainChecked(() -> d[0]=UiDialog.menu(activity,"播放工具",items,i -> picked[0]=i));
+        try {
+            waitForIdleSync();
+            onMainChecked(() -> {
+                View decor=d[0].getWindow().getDecorView();
+                android.widget.ListView list=decor.findViewWithTag("apollo-menu");
+                check(list!=null && list.getParent() instanceof GlassLinearLayout,"menu card "+id);
+                check(list.getHeight()>0 && list.canScrollVertically(1),"menu must scroll "+id);
+                check(((android.widget.TextView)list.getChildAt(0)).getCurrentTextColor()
+                        ==ThemeUtil.color(activity,R.attr.gTextPri),"row color "+id);
+                list.setSelection(99);
+            });
+            waitForIdleSync();
+            onMainChecked(() -> {
+                android.widget.ListView list=d[0].getWindow().getDecorView().findViewWithTag("apollo-menu");
+                check(list.getLastVisiblePosition()==99,"last item unreachable "+id);
+                list.performItemClick(list.getChildAt(list.getChildCount()-1),99,99);
+                check(picked[0]==99 && !d[0].isShowing(),"menu callback "+id);
+                android.widget.SeekBar bar=new android.widget.SeekBar(activity);
+                UiDialog.Panel panel=new UiDialog.Panel(activity,"均衡器").setView(bar)
+                        .setPositiveButton("完成",null).show();
+                try {
+                    check(panel.isShowing() && bar.getThumbTintList().getDefaultColor()
+                            ==ThemeUtil.color(activity,R.attr.gAccent),"panel tint "+id);
+                } finally { panel.dismiss(); }
+            });
+        } finally { runOnMainSync(() -> d[0].dismiss()); }
+    }
+
     private void captureTheme(String id) throws Exception {
         ThemeUtil.setTheme(getTargetContext(), id);
         Intent intent = new Intent(getTargetContext(), ThemeSettingsActivity.class);
@@ -1160,6 +1194,7 @@ public final class GlassRegressionTest extends Instrumentation {
                 }
                 check(expected ? count > 0 : count == 0, "unexpected live lens count for " + id + ": " + count);
             });
+            testThemedDialogs(activity,id);
         } finally { runOnMainSync(activity::finish); waitForIdleSync(); }
     }
 
