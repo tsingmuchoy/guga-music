@@ -2,7 +2,7 @@ name: Publish signed Apollo v1.55.1
 on:
   push:
     branches: [release/apollo-v1.55.1]
-    paths: ['.release/guga-music-v1.55.1.apk.b64']
+    paths: ['.release/guga-music-v1.55.1.apk.b64','.github/workflows/apollo-v1.55.1-release.yml']
 permissions:
   contents: read
 concurrency: apollo-stable-release
@@ -36,13 +36,10 @@ jobs:
           test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
           test "$(gh api "repos/$GH_REPO/git/commits/$TARGET" --jq .tree.sha)" = "0706e65dbfa5d82875aa29c87f6f17a02134f62d"
           test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.55.0
-          for i in $(seq 1 24); do
-            result=$(gh api "repos/$GH_REPO/actions/runs/51992718978" --jq .conclusion)
-            [ "$result" = success ] && break
-            [ -z "$result" ] || [ "$result" = null ] || exit 1
-            sleep 10
-          done
-          test "$result" = success
+          test "$(gh api "repos/$GH_REPO/git/commits/e967cc4297a91d3e8677b9e9ec07c87d33379f35" --jq .tree.sha)" = "0706e65dbfa5d82875aa29c87f6f17a02134f62d"
+          gh api "repos/$GH_REPO/actions/runs/51992053782" | jq -e '.conclusion=="success" and .head_sha=="e967cc4297a91d3e8677b9e9ec07c87d33379f35"'
+          result=$(gh api "repos/$GH_REPO/actions/runs/51992718978" --jq .conclusion)
+          if [ "$result" != success ] && [ -n "$result" ] && [ "$result" != null ]; then exit 1; fi
           test "$(gh api "repos/$GH_REPO/actions/runs/51992892582" --jq .conclusion)" = success
           sdkmanager 'build-tools;37.0.0' >/dev/null
           bt="$ANDROID_HOME/build-tools/37.0.0"
