@@ -1,65 +1,145 @@
-name: Prepare verified Apollo v1.55.1
+name: Publish signed Apollo v1.55.1
 on:
   push:
     branches: [release/apollo-v1.55.1]
+    paths: ['.release/guga-music-v1.55.1.apk.b64']
 permissions:
   contents: read
-  actions: read
+concurrency: apollo-stable-release
+env:
+  GITEE_USER: tsingmuchoy
+  GITEE_REPO: guga-music
 jobs:
-  prepare:
+  publish:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    env:
-      TARGET: 23336bc3301b0818952756fc77cb7c439101ec83
-      ANDROID_SDK: /usr/local/lib/android/sdk
-      BT_VER: 37.0.0
-      PLAT_VER: '36'
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TARGET }}
           persist-credentials: false
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
-      - name: Build aligned unsigned APK and verify update baseline
+      - name: Verify, attach to existing draft, check bytes and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: 23336bc3301b0818952756fc77cb7c439101ec83
+          SHA: 0fa80f41ebd3dd28c921681ec8193d478c15e381496fe41c7b155df5ef475bd9
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$TARGET"
-          test "$(git rev-parse 'HEAD^{tree}')" = "0706e65dbfa5d82875aa29c87f6f17a02134f62d"
+          test "$GH_REPO" = tsingmuchoy/guga-music
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/git/commits/$TARGET" --jq .tree.sha)" = "0706e65dbfa5d82875aa29c87f6f17a02134f62d"
           test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.55.0
-          test "$(gh api "repos/$GH_REPO/actions/runs/51992053782" --jq .conclusion)" = success
-          sdkmanager 'platforms;android-36' 'build-tools;37.0.0' >/dev/null
-          bt="$ANDROID_SDK/build-tools/$BT_VER"
-          gh release download v1.55.0 -p guga-music-v1.55.0.apk
-          echo '4eb884a7681c696fdf6d90a66036aef07f67dac106833c18c04d040207f16f58  guga-music-v1.55.0.apk' | sha256sum -c -
-          "$bt/apksigner" verify --print-certs guga-music-v1.55.0.apk > previous.cert
-          grep 'certificate SHA-256 digest: 11ac33be2fc38688110606e2a56afc975209573af23aea7c3e93489fed50f6c8$' previous.cert
-          "$bt/aapt2" dump badging guga-music-v1.55.0.apk > previous.txt
-          head -1 previous.txt
-          old=$(sed -n "s/^package: name='com.guga.music' versionCode='\([0-9]*\)'.*/\1/p" previous.txt)
-          test "$old" = 178
-          code=$((old+1))
-          bash build.sh "$code" 1.55.1
-          mkdir candidate
-          file=candidate/guga-music-v1.55.1-unsigned.apk
-          cp build-manual/app-aligned.apk "$file"
-          "$bt/zipalign" -c 4 "$file"
-          "$bt/aapt2" dump badging "$file" > candidate/badging.txt
-          grep -F "package: name='com.guga.music' versionCode='$code' versionName='1.55.1'" candidate/badging.txt
-          (cd candidate && sha256sum *.apk | tee SHA256SUMS.txt)
-          echo "$TARGET" > candidate/source.txt
-          cp "$bt/lib/apksigner.jar" candidate/apksigner.jar
-      - uses: actions/upload-artifact@v4
-        with:
-          name: apollo-1.55.1-for-signing
-          path: candidate/
-          if-no-files-found: error
-          retention-days: 7
+          for i in $(seq 1 24); do
+            result=$(gh api "repos/$GH_REPO/actions/runs/51992718978" --jq .conclusion)
+            [ "$result" = success ] && break
+            [ -z "$result" ] || [ "$result" = null ] || exit 1
+            sleep 10
+          done
+          test "$result" = success
+          test "$(gh api "repos/$GH_REPO/actions/runs/51992892582" --jq .conclusion)" = success
+          sdkmanager 'build-tools;37.0.0' >/dev/null
+          bt="$ANDROID_HOME/build-tools/37.0.0"
+          file=guga-music-v1.55.1.apk
+          base64 --decode ".release/$file.b64" > ".release/$file"
+          echo "$SHA  .release/$file" | sha256sum -c -
+          "$bt/zipalign" -c 4 ".release/$file"
+          "$bt/apksigner" verify --verbose --print-certs --min-sdk-version 27 ".release/$file" > /tmp/cert
+          grep 'certificate SHA-256 digest: 11ac33be2fc38688110606e2a56afc975209573af23aea7c3e93489fed50f6c8$' /tmp/cert
+          "$bt/aapt2" dump badging ".release/$file" > /tmp/manifest
+          grep -F "package: name='com.guga.music' versionCode='179' versionName='1.55.1'" /tmp/manifest
+          if ! gh release view v1.55.1 >/dev/null 2>&1; then
+            gh release create v1.55.1 --target "$TARGET" --draft --title "v1.55.1 · 主题弹窗修复" --notes "发布前校验中"
+          fi
+          gh release view v1.55.1 --json isDraft,targetCommitish,assets > /tmp/draft
+          jq -e --arg target "$TARGET" '.isDraft and (.targetCommitish==$target) and (.assets|length==0)' /tmp/draft
+          gh release upload v1.55.1 ".release/$file"
+          gh release download v1.55.1 --pattern "$file" --dir "$RUNNER_TEMP/verified"
+          cmp ".release/$file" "$RUNNER_TEMP/verified/$file"
+          printf '%s\n' '## 修复与优化' '- 播放工具长菜单恢复主题卡片，支持滚动；修复原生灰块。' '- 视频评论移到播放工具第二项；同步适配评论、分 P、歌曲信息、均衡器、歌单、歌词、横屏与桌面歌词等界面。' '- Android 8.1 / 13 回归通过，含七种主题及长列表滚动测试。' '- 版本代码 179，沿用 v1.55.0 签名，可覆盖安装；OriginOS 真机及实际在线评论仍待验证。' '- APK SHA-256: 0fa80f41ebd3dd28c921681ec8193d478c15e381496fe41c7b155df5ef475bd9' > .release/notes.md
+          gh release edit v1.55.1 --notes-file .release/notes.md --draft=false --latest
+          gh api "repos/$GH_REPO/releases/latest" | jq -e --arg digest "sha256:$SHA" '.tag_name=="v1.55.1" and .draft==false and .assets[0].digest==$digest'
+  mirror-release:
+    needs: publish
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    env:
+      TK: ${{ secrets.GITEE_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Validate release tag
+        # CWE-275 / 输入校验：手动 dispatch 时 tag 是用户可控字符串，会被拼进 Gitee API
+        # URL 与 gh release 参数。限定为 vX.Y.Z 形式，挡掉路径穿越与参数注入。
+        # release(published) 事件的 tag 由 git tag 决定，同样过这道校验，口径统一。
+        env:
+          TAG: v1.55.1
+        run: |
+          tag_re='^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9._-]+)?$'
+          if [[ ! "$TAG" =~ $tag_re ]]; then
+            echo "::error::非法 release tag（只接受 vX.Y.Z）"
+            exit 1
+          fi
+          echo "✔ release tag 校验通过：$TAG"
+      - name: Create Gitee release and upload assets
+        env:
+          TAG: v1.55.1
+          NAME: v1.55.1 · 主题弹窗修复
+          BODY: https://github.com/tsingmuchoy/guga-music/releases/tag/v1.55.1
+        run: |
+          # Gitee 接口在负载高时会返回 null/空响应：创建与查询都带重试，
+          # 解析做空值兜底，拿不到发行版 id 就明确失败（旧版直接 .get 崩在 null 上）
+          # 2026-10-27 教训：带 token 的 tags 查询连续三次返回空（匿名查询反而正常），
+          # 因此 201 时直接用创建响应的 id，读查询一律不带 token（公开仓库读不需要鉴权）
+          NAME="${NAME:-$TAG}"
+          for i in 1 2 3; do
+            code=$(curl -s -o /tmp/rel.json -w '%{http_code}' -X POST "https://gitee.com/api/v5/repos/${GITEE_USER}/${GITEE_REPO}/releases" \
+              --data-urlencode "access_token=${TK}" \
+              --data-urlencode "tag_name=${TAG}" \
+              --data-urlencode "name=${NAME}" \
+              --data-urlencode "body=${BODY}" \
+              --data-urlencode "target_commitish=main" || echo 000)
+            echo "create attempt $i http=$code"
+            [ "$code" = "201" ] && break
+            sleep 15
+          done
+          ID=""
+          if [ "$code" = "201" ]; then
+            ID=$(python3 -c "import json; d=json.load(open('/tmp/rel.json')); print(d.get('id','') if isinstance(d,dict) else '')" 2>/dev/null || echo "")
+          fi
+          if [ -z "$ID" ]; then
+          for i in 1 2 3 4 5 6; do
+            ID=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_USER}/${GITEE_REPO}/releases/tags/${TAG}" | python3 -c "import json,sys
+          try:
+            d=json.load(sys.stdin)
+            print((d or {}).get('id','') if isinstance(d,dict) else '')
+          except Exception:
+            print('')")
+            [ -n "$ID" ] && break
+            echo "release not visible yet (attempt $i), wait 15s"
+            sleep 15
+          done
+          fi
+          echo "gitee release id: $ID"
+          [ -n "$ID" ] || { echo "FAILED: no gitee release id"; exit 1; }
+          mkdir -p /tmp/assets
+          gh release download "$TAG" --repo "${{ github.repository }}" --dir /tmp/assets
+          echo "0fa80f41ebd3dd28c921681ec8193d478c15e381496fe41c7b155df5ef475bd9  /tmp/assets/guga-music-v1.55.1.apk" | sha256sum -c - || exit 1
+          for f in /tmp/assets/*; do
+            [ -f "$f" ] || continue
+            ok=0
+            for i in 1 2 3; do
+              resp=$(curl -s --connect-timeout 20 --max-time 120 -X POST "https://gitee.com/api/v5/repos/${GITEE_USER}/${GITEE_REPO}/releases/${ID}/attach_files" \
+                -F "access_token=${TK}" -F "file=@${f}" || true)
+
+              if echo "$resp" | grep -q '"id"'; then ok=1; break; fi
+              echo "upload attempt $i failed, retry in 15s"
+              sleep 15
+            done
+            [ "$ok" = "1" ] || { echo "FAILED uploading $f"; exit 1; }
+          done
