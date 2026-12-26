@@ -15,7 +15,7 @@ final class ApolloBackup {
     private static final String[] COLUMNS={"id name created","id pid bvid cid title author cover dur added",
         "bvid title cover author duration last_played","bvid day plays seconds title author cover",
         "bvid src ref name artist dur label ts cover"};
-    private static final String[] PREFS={"song_edits","lyric_offset","lyrics_cfg","lyric_versions","effects","player"};
+    private static final String[] PREFS={"song_edits","lyric_offset","lyrics_cfg","lyric_versions","effects","player","ui","update","lyrics_alt","player_state"};
 
     static void choose(Activity a) {
         UiDialog.menu(a,"个人资料 · 不包含登录凭证",new String[]{"导出 JSON","合并备份"},i->{
@@ -64,18 +64,48 @@ final class ApolloBackup {
         else UiDialog.confirm(a,"合并个人资料？","请只使用自己导出的文件。保留本机已有记录和设置，缺少的歌单会补入。","合并",job);
     }
 
-    private static boolean supported(String name,String key,Object value) {
+    static boolean supported(String name,String key,Object value) {
         switch(name) {
-            case "song_edits": return value instanceof String && key.matches("(t|a|album)_[A-Za-z0-9_]+");
+            case "song_edits": return value instanceof String && key.matches("(t|a|album|auto_album)_[A-Za-z0-9_]+");
             case "lyric_offset": return value instanceof Integer && key.startsWith("off_");
             case "lyrics_cfg": return key.equals("source_order") ? value instanceof String : value instanceof Boolean;
             case "lyric_versions": return key.endsWith(":offset") ? value instanceof Integer : value instanceof String;
             case "effects": return key.startsWith("hz") ? value instanceof Integer : value instanceof Boolean;
-            case "player": return (key.matches("mode|warm|quality_tier") && value instanceof Integer
-                    && (Integer)value>=0 && (Integer)value<=(key.equals("quality_tier")?4:2))
-                    || (key.matches("tint|metered_cap_on") && value instanceof Boolean);
+            case "lyrics_alt": return key.startsWith("alt_") && value instanceof Integer;
+            case "update": return key.equals("source") && ("github".equals(value)||"gitee".equals(value));
+            case "ui":
+                if(key.matches("theme_id|stats_custom_from|stats_custom_to|search_order")) return value instanceof String;
+                if(key.equals("haptics_on")) return value instanceof Boolean;
+                if(key.equals("stats_pane_ratio")) return value instanceof Number;
+                if(key.equals("glass_clarity")) return value instanceof Integer;
+                return key.equals("stats_period") && value instanceof Integer && (Integer)value>=0 && (Integer)value<=5;
+            case "player_state":
+                if(key.equals("queue_json") && value instanceof String) return safeQueue((String)value);
+                if(key.equals("pos_bvid")) return value instanceof String;
+                return key.matches("index|pos") && value instanceof Integer && (Integer)value>=0;
+            case "player":
+                if(key.matches("tint|metered_cap_on|sb_follow|status_lyrics|float_island|lowq")) return value instanceof Boolean;
+                if(!(value instanceof Integer)) return false;
+                int n=(Integer)value;
+                if(key.equals("transition")) return n==-1 || n==0 || n==2000 || n==5000;
+                if(key.matches("sb_color|sb_width|sb_font_sp|sb_bg_alpha|sb_x_off|sb_y_off|cache_cap_mb")) return true;
+                return key.matches("mode|warm|quality_tier|metered_cap_tier") && n>=0 &&
+                        n<=(key.equals("mode")||key.equals("warm")?2:4);
             default: return false;
         }
+    }
+
+    private static boolean safeQueue(String json) {
+        try {
+            JSONArray rows=new JSONArray(json);
+            if(rows.length()>20000) return false;
+            for(int i=0;i<rows.length();i++) {
+                JSONObject row=rows.getJSONObject(i);
+                if(!row.getString("bvid").matches("[A-Za-z0-9_]{1,80}") ||
+                    !row.optString("cover").matches("(|https?://.*|//.*)")) return false;
+            }
+            return true;
+        } catch(Exception e) { return false; }
     }
 
     private static JSONObject exportData(Context a,SQLiteDatabase[] db) throws Exception {
@@ -103,7 +133,7 @@ final class ApolloBackup {
 
     private static void merge(Context a,SQLiteDatabase[] db,JSONObject root) throws Exception {
         if(!"apollo.personal.1".equals(root.getString("format"))) throw new IOException();
-        for(String name:PREFS) root.getJSONObject(name);
+        for(String name:PREFS) if(!root.has(name)) root.put(name,new JSONObject());
         for(int i=0;i<TABLES.length;i++) {
             JSONArray rows=root.getJSONArray(TABLES[i]);
             String[] cols=COLUMNS[i].split(" ");
@@ -159,12 +189,15 @@ final class ApolloBackup {
             SharedPreferences p=a.getSharedPreferences(name,0);
             SharedPreferences.Editor ed=p.edit();
             JSONObject obj=root.getJSONObject(name);
+            if(name.equals("player_state") && (p.contains("queue_json") ||
+                    !safeQueue(obj.optString("queue_json")))) continue;
             Iterator<String> keys=obj.keys();
             while(keys.hasNext()) {
                 String key=keys.next();
                 Object v=obj.get(key);
                 if(p.contains(key) || !supported(name,key,v)) continue;
-                if(v instanceof Integer) ed.putInt(key,(Integer)v);
+                if(name.equals("ui") && key.equals("stats_pane_ratio")) ed.putFloat(key,((Number)v).floatValue());
+                else if(v instanceof Integer) ed.putInt(key,(Integer)v);
                 else if(v instanceof String) ed.putString(key,(String)v);
                 else if(v instanceof Boolean) ed.putBoolean(key,(Boolean)v);
             }

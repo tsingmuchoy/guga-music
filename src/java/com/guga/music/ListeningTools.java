@@ -15,8 +15,12 @@ final class ListeningTools {
     static String title(Context c,Track t) { return info(c).getString("t_"+t.bvid,t.title); }
     static String artist(Context c,Track t) { return info(c).getString("a_"+t.bvid,t.author); }
 
+    static String album(Context c,Track t) {
+        return info(c).getString("album_"+t.bvid,info(c).getString("auto_album_"+t.bvid,""));
+    }
+
     static void song(Activity a,Track t) {
-        UiDialog.menu(a,title(a,t),new String[]{"加入歌单","下一首播放","编辑歌曲信息","选择分 P","打开 B 站评论区"},i -> {
+        UiDialog.menu(a,title(a,t),new String[]{"加入歌单","下一首播放","编辑歌曲信息","选择分 P","查看视频评论"},i -> {
             if (i==0) PlaylistPicker.show(a,t);
             if (i==1) {
                 PlayerService s=PlayerService.get();
@@ -38,10 +42,7 @@ final class ListeningTools {
                     }).show();
                 }
             });
-            if (i==4) try {
-                a.startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(
-                    "https://www.bilibili.com/video/"+android.net.Uri.encode(Track.video(t.bvid))+"/#reply-title")));
-            } catch (ActivityNotFoundException e) { toast(a,"没有可打开链接的应用"); }
+            if(i==4) SongComments.open(a,t,1);
         });
     }
 
@@ -52,7 +53,7 @@ final class ListeningTools {
         box.setPadding(pad,0,pad,0);
         String[] keys={"t_","a_","album_"};
         String[] hints={"歌曲名","歌手","专辑"};
-        String[] values={Lyrics.displayName(a,t),Lyrics.displayArtist(a,t),info(a).getString("album_"+t.bvid,"")};
+        String[] values={Lyrics.displayName(a,t),Lyrics.displayArtist(a,t),album(a,t)};
         EditText[] fields=new EditText[3];
         for(int i=0;i<3;i++) {
             fields[i]=new EditText(a);
@@ -61,6 +62,24 @@ final class ListeningTools {
             fields[i].setText(values[i]);
             box.addView(fields[i]);
         }
+        Button lookup=new Button(a);
+        lookup.setText("按歌曲信息查找专辑");
+        box.addView(lookup);
+        lookup.setOnClickListener(v->{
+            lookup.setEnabled(false);
+            lookup.setText("正在匹配…");
+            Track query=new Track(t.bvid,fields[1].getText()+"《"+fields[0].getText()+"》",
+                    t.cover,t.author,t.durationSec);
+            IO.execute(()->{
+                String result=Lyrics.lookupAlbum(query);
+                a.runOnUiThread(()->{
+                    if(!alive(a)) return;
+                    lookup.setEnabled(true);
+                    lookup.setText(result.isEmpty()?"没有可靠匹配，点此重试":"已填入候选，保存后生效");
+                    if(!result.isEmpty()) fields[2].setText(result);
+                });
+            });
+        });
         new AlertDialog.Builder(a).setTitle("歌曲信息").setView(box)
             .setPositiveButton("保存并锁定",(d,w)->{
                 SharedPreferences.Editor ed=info(a).edit();
@@ -84,10 +103,10 @@ final class ListeningTools {
         PlayerService s=PlayerService.get();
         if (s==null || s.current()==null) return;
         Track t=s.current();
-        String album=info(a).getString("album_"+t.bvid,"");
+        String album=album(a,t);
         UiDialog.menu(a,album.isEmpty()?"播放工具":album,new String[]{
             "歌曲操作与分 P",s.timerLabel(),"下一首预加载","智能歌单","整理当前队列的歌名",
-            "年度听歌报告","备份与恢复","横屏大按钮","音效与均衡器","封面取色背景"},i -> {
+            "年度听歌报告","备份与恢复","横屏大按钮","音效与均衡器","封面取色背景","歌曲衔接"},i -> {
             switch(i) {
                 case 0: song(a,t); break;
                 case 1: UiDialog.menu(a,"定时关闭",new String[]{"关闭定时","本曲结束","15 分钟","30 分钟","60 分钟","90 分钟"},k->{
@@ -123,6 +142,13 @@ final class ListeningTools {
                     prefs.edit().putBoolean("tint",on).apply();
                     toast(a,on?"已开启取色":"已恢复主题背景");
                     a.recreate();
+                    break;
+                case 10:
+                    UiDialog.menu(a,"非计费网络 · AAC 转 AAC",new String[]{"普通播放","无缝衔接","交叉淡化 2 秒","交叉淡化 5 秒"},k->{
+                        a.getSharedPreferences("player",0).edit().putInt("transition",new int[]{-1,0,2000,5000}[k]).apply();
+                        s.cancelWarm();
+                        ListeningTools.toast(a,k==0?"已关闭衔接":"需要开启预加载，其他格式自动回退");
+                    });
             }
         });
     }

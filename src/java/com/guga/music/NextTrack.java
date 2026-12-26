@@ -40,7 +40,7 @@ final class NextTrack {
                 urls = values;
                 if (t.cover != null) ImgLoader.loadBitmap(t.cover, ignored -> {});
                 Lyrics.fetchFor(s.getApplicationContext(), t, s.getApi(), ignored -> {});
-                if (audio && !s.isMeteredNet()) new Thread(() -> readPrefix(values[0], headers), "apollo-prefix").start();
+                if (!s.prepareTransition(NextTrack.this) && audio && !s.isMeteredNet()) new Thread(() -> readPrefix(values[0], headers), "apollo-prefix").start();
             }
         });
     }

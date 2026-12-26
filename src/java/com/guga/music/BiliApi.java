@@ -354,6 +354,27 @@ public class BiliApi {
         }, cb);
     }
 
+    void comments(String key,int page,Cb<List<String>> cb) {
+        run(()->{
+            prepare();
+            Map<String,String> params=new HashMap<>();
+            params.put("bvid",Track.video(key));
+            long aid=getJson("https://api.bilibili.com/x/web-interface/wbi/view?"+
+                    Wbi.signQuery(params,mixin())).getJSONObject("data").getLong("aid");
+            JSONObject response=getJson("https://api.bilibili.com/x/v2/reply?type=1&sort=0&ps=20&pn="
+                    +Math.max(1,page)+"&oid="+aid);
+            if(response.optInt("code",-1)!=0) throw new Exception("评论暂不可用");
+            JSONArray rows=response.getJSONObject("data").optJSONArray("replies");
+            List<String> result=new ArrayList<>();
+            if(rows!=null) for(int j=0;j<rows.length();j++) {
+                JSONObject r=rows.getJSONObject(j);
+                result.add(r.getJSONObject("member").optString("uname","匿名")+"   ·   "+r.optInt("like")+" 赞"+
+                        "\n"+r.getJSONObject("content").optString("message"));
+            }
+            return result;
+        },cb);
+    }
+
     private List<Track> partsOf(JSONObject d,String video) throws Exception {
         List<Track> out = new ArrayList<>();
         JSONArray pages = d.getJSONArray("pages");
