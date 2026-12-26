@@ -62,6 +62,10 @@ public class UiDialog {
 
     /** 列表菜单：标题 + 选项行，点了回调序号 */
     public static void menu(final Activity a, String title, String[] items, final Pick cb) {
+        if (items.length > 6) {
+            new AlertDialog.Builder(a).setTitle(title).setItems(items,(d,i)->cb.onPick(i)).show();
+            return;
+        }
         LinearLayout ll = card(a);
         if (title != null && !title.isEmpty()) {
             TextView t = titleView(a, title);

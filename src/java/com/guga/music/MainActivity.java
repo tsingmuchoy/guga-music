@@ -127,6 +127,19 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         btnPagePrev = pageBtn("上一页", true);
         btnPagePrev.setOnClickListener(v -> { Haptics.tick(this); if (tab == 1 && favShowingTracks) gotoFavPage(favPage - 1); else gotoSearchPage(searchPage - 1); });
         tvPageInfo = new TextView(this);
+        tvPageInfo.setOnClickListener(v -> {
+            if (tab != 1 || !favShowingTracks) return;
+            int generation = folderRequest;
+            android.widget.EditText input = new android.widget.EditText(this);
+            input.setText(folderFilter);
+            new AlertDialog.Builder(this).setTitle("搜索收藏夹 · 留空显示全部").setView(input)
+                .setPositiveButton("搜索",(d,w) -> {
+                    if (generation != folderRequest) return;
+                    folderFilter = input.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+                    favPage = 1;
+                    displayFolder(folderRows);
+                }).setNegativeButton("取消",null).show();
+        });
         tvPageInfo.setTextSize(12);
         tvPageInfo.setTextColor(ThemeUtil.color(this, R.attr.gTextFaint));
         tvPageInfo.setPadding((int) (16 * fden), 0, (int) (16 * fden), 0);
@@ -331,7 +344,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             }
             if (tab == 1 && !favShowingTracks) return false;
             if (tab != 3 && pos < displayTracks.size()) {
-                PlaylistPicker.show(this, displayTracks.get(pos));
+                ListeningTools.song(this, displayTracks.get(pos));
                 return true;
             }
             return false;
@@ -368,6 +381,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             }
         });
         findViewById(R.id.btnSettings).setOnClickListener(v -> { Haptics.tick(this); startActivity(new Intent(this, SettingsActivity.class)); });
+        findViewById(R.id.btnSettings).setOnLongClickListener(v->{ ApolloBackup.choose(this); return true; });
         localDb = new LocalDb(this);
         llFavSwitch = findViewById(R.id.llFavSwitch);
         chipFavBili = findViewById(R.id.chipFavBili);
@@ -383,6 +397,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         });
         chipFavLocal.setOnClickListener(v -> {
             Haptics.tick(this);
+            folderRequest++;
             favLocalMode = true;
             styleFavChips();
             showLocalLists();
@@ -488,6 +503,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     @Override
     protected void onDestroy() {
+        folderRequest++;
         // 主题切换会 recreate 本页：旧 Window 销毁时回调本会失效，显式注销避免重建后叠加
         if (backToken != null) { BackCompat.unregister(this, backToken); backToken = null; }
         super.onDestroy();
@@ -512,6 +528,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     }
 
     private void selectTab(int i) {
+        folderRequest++;
         tab = i;
         styleTabs(i);
         llSearchBar.setVisibility(i == 0 ? View.VISIBLE : View.GONE);
@@ -905,6 +922,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if(res==RESULT_OK && data!=null && data.getData()!=null) ApolloBackup.run(this,req,data.getData());
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         if (req == REQ_STAT_EXPORT) writeStatsBackup(data.getData());
         else if (req == REQ_STAT_IMPORT) readStatsBackup(data.getData());
@@ -1250,6 +1268,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     // ---------------- 收藏 ----------------
     private void loadFolders() {
+        final int request = ++folderRequest;
         if (!api.isLoggedIn()) {
             folders.clear();
             lvMain.setAdapter(folderAdapter);
@@ -1265,6 +1284,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         folderAdapter.notifyDataSetChanged();
         api.favFolders(new BiliApi.Cb<List<BiliApi.FavFolder>>() {
             @Override public void onOk(List<BiliApi.FavFolder> v) {
+                if (request != folderRequest) return;
                 finishPullRefresh();
                 if (tab != 1) return;
                 folders.clear();
@@ -1274,6 +1294,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             }
             @Override public void onErr(String msg) {
                 boolean wasPull = pullRefreshing;
+                if (request != folderRequest) return;
                 finishPullRefresh();
                 if (tab != 1) return;
                 if (wasPull) Toast.makeText(MainActivity.this, "刷新失败：" + msg, Toast.LENGTH_SHORT).show();
@@ -1319,42 +1340,67 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     /** 收藏夹内容页退回列表：右滑与系统返回键共用同一条路 */
     private void backFromFolder() {
+        folderRequest++;
         favShowingTracks = false;
         showFolders();
         styleFavChips();
         syncBackCallback();   // 已退回收藏夹列表：若此时在收藏 tab，返回应交给系统（退出 App）
     }
 
+    private volatile int folderRequest;
+    private final FolderCache folderCache = new FolderCache();
+    private String folderAccount = "", folderFilter = "";
+    private List<Track> folderRows = new ArrayList<>();
+
     private void openFolder(BiliApi.FavFolder f) {
+        final int request = ++folderRequest;
         favOpenFolder = f;
-        if (!pullQuiet) hint("加载「" + f.title + "」…");
-        api.favTracks(f.id, new BiliApi.Cb<List<Track>>() {
-            @Override public void onOk(List<Track> v) {
+        folderFilter = "";
+        favPage = 1;
+        String account = getSharedPreferences("bili",0).getString("mid","");
+        if (!account.equals(folderAccount)) folderCache.clear();
+        folderAccount = account;
+        List<Track> previous = account.isEmpty() ? null : folderCache.get(f.id);
+        if (previous != null) displayFolder(previous);
+        else hint("加载「" + f.title + "」…");
+        api.favTracks(f.id, () -> request == folderRequest, rows -> {
+            if (previous == null && !rows.isEmpty()) displayFolder(rows);
+        }, new BiliApi.Cb<List<Track>>() {
+            public void onOk(List<Track> rows) {
+                if (request != folderRequest) return;
                 finishPullRefresh();
-                if (tab != 1) return;
-                favShowingTracks = true;
-                llFavSwitch.setVisibility(View.GONE);
-                syncBackCallback();   // 进了收藏详情：从现在起返回要退到收藏夹列表，而不是退出 App
-                favTracksAll.clear();
-                favTracksAll.addAll(v);
-                favPage = 1;
-                favTotalPages = (v.size() + FAV_PAGE_SIZE - 1) / FAV_PAGE_SIZE;
-                lvMain.setAdapter(trackAdapter);
-                showFavPage();
-                hint(v.isEmpty() ? "这个收藏夹是空的" : null);
-                if (api.lastFavTruncated) {
-                    Toast.makeText(MainActivity.this,
-                            "这个收藏夹超过 800 首，本次只显示前 " + v.size() + " 首", Toast.LENGTH_LONG).show();
-                }
+                folderCache.put(f.id,rows);
+                displayFolder(rows);
             }
-            @Override public void onErr(String msg) {
-                boolean wasPull = pullRefreshing;
+            public void onErr(String msg) {
+                if (request != folderRequest) return;
                 finishPullRefresh();
-                if (tab != 1) return;
-                if (wasPull) Toast.makeText(MainActivity.this, "刷新失败：" + msg, Toast.LENGTH_SHORT).show();
+                if (favShowingTracks) Toast.makeText(MainActivity.this,"列表可能不完整 · "+msg,Toast.LENGTH_LONG).show();
                 else hint("加载失败：" + msg);
             }
         });
+    }
+
+    private void displayFolder(List<Track> rows) {
+        folderRows = rows;
+        favShowingTracks = true;
+        llFavSwitch.setVisibility(View.GONE);
+        syncBackCallback();
+        favTracksAll.clear();
+        for (Track t : rows) {
+            if (folderFilter.isEmpty()) { favTracksAll.add(t); continue; }
+            String label = ListeningTools.title(this,t) + " " + t.author + " " + t.title;
+            if (label.toLowerCase(java.util.Locale.ROOT).contains(folderFilter)) favTracksAll.add(t);
+        }
+        favTotalPages = Math.max(1,(favTracksAll.size()+FAV_PAGE_SIZE-1)/FAV_PAGE_SIZE);
+        favPage = Math.min(favPage,favTotalPages);
+        if (lvMain.getAdapter()!=trackAdapter
+                && !(lvMain.getAdapter() instanceof android.widget.HeaderViewListAdapter)) lvMain.setAdapter(trackAdapter);
+        if (lvMain.getAdapter() instanceof android.widget.HeaderViewListAdapter &&
+                ((android.widget.HeaderViewListAdapter)lvMain.getAdapter()).getWrappedAdapter()!=trackAdapter)
+            lvMain.setAdapter(trackAdapter);
+        showFavPage();
+        hint(favTracksAll.isEmpty() ? "没有找到歌曲，点页码重新搜索" : null);
     }
 
     static int favoriteQueueIndex(int page, int row, int count) {
@@ -1382,12 +1428,12 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     private void updateFavFooter() {
         if (searchFooter == null) return;
-        if (favTracksAll.isEmpty() || favTotalPages <= 1) {
+        if (folderRows.isEmpty()) {
             searchFooter.setVisibility(View.GONE);
             return;
         }
         searchFooter.setVisibility(View.VISIBLE);
-        tvPageInfo.setText("第 " + favPage + " / 共 " + favTotalPages + " 页");
+        tvPageInfo.setText("搜索 · " + favPage + " / " + favTotalPages);
         setPageBtn(btnPagePrev, favPage > 1);
         setPageBtn(btnPageNext, favPage < favTotalPages);
     }
@@ -1562,7 +1608,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             if (cv == null) cv = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_track, parent, false);
             Track t = displayTracks.get(p);
             ImgLoader.load(cv.findViewById(R.id.ivCover), t.cover);
-            ((TextView) cv.findViewById(R.id.tvTitle)).setText(t.title);
+            ((TextView) cv.findViewById(R.id.tvTitle)).setText(ListeningTools.title(MainActivity.this,t));
             String sub = (t.author == null ? "" : t.author) + " · " + Track.fmtDur(t.durationSec);
             ((TextView) cv.findViewById(R.id.tvSub)).setText(sub);
             return cv;

@@ -128,6 +128,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
             ivBackdrop.setAlpha(material == ThemeUtil.Material.DECK ? 0.18f : 0.85f);
             backdropView = ivBackdrop;
         }
+        findViewById(R.id.btnTools).setOnClickListener(v -> ListeningTools.menu(this));
         tvTitle = findViewById(R.id.tvTitle);
         tvAuthor = findViewById(R.id.tvAuthor);
         tvPos = findViewById(R.id.tvPos);
@@ -784,6 +785,17 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
         scheduleSheetBlur(900);
         tvTitle.setText(Lyrics.displayName(this, t));
         tvAuthor.setText(Lyrics.displayArtist(this, t));
+        if (backdropView != null && getSharedPreferences("player",0).getBoolean("tint",false)
+                && t.cover != null) ImgLoader.loadBitmap(t.cover, bmp -> {
+            if (bmp==null || boundTrack!=t || isDestroyed() || bmp.isRecycled()) return;
+            try {
+                int color=bmp.getPixel(bmp.getWidth()/2,bmp.getHeight()/2);
+                View dim=findViewById(R.id.playerBackdropDim);
+                dim.setBackground(new android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{color,0xff131620}));
+                dim.setAlpha(0.42f);
+            } catch (RuntimeException ignored) {}
+        });
         ImgLoader.loadDisc(ivCover, t.cover);
         if (backdropView != null) ImgLoader.load(backdropView, t.cover);
         Lyrics.fetchCover(this, t, url -> {
@@ -875,7 +887,7 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
             PlayerService s = PlayerService.get();
             if (s == null) return cv;
             ImgLoader.load(h.cover, t.cover);
-            h.title.setText(t.title);
+            h.title.setText(ListeningTools.title(PlayerActivity.this,t));
             if (p == s.getIndex()) ThemeUtil.gradientText(h.title);
             else ThemeUtil.plainText(h.title, ThemeUtil.color(PlayerActivity.this, R.attr.gTextPri));
             h.sub.setText((t.author == null ? "" : t.author) + " · " + Track.fmtDur(t.durationSec));
@@ -883,4 +895,8 @@ public class PlayerActivity extends Activity implements PlayerService.Listener {
             return cv;
         }
     };
+    @Override protected void onActivityResult(int req,int result,android.content.Intent data) {
+        super.onActivityResult(req,result,data);
+        if (result==RESULT_OK && data!=null && data.getData()!=null) ApolloBackup.run(this,req,data.getData());
+    }
 }

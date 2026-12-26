@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:gravity="center_vertical" android:background="#E0192029"
+    android:orientation="vertical" android:padding="12dp" android:id="@+id/lyricWidget">
+    <TextView android:id="@+id/widgetSong" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:textSize="13sp" android:maxLines="1"
+        android:textColor="#A4DCCE" android:text="Apollo"/>
+    <TextView android:id="@+id/widgetLine" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:textSize="17sp" android:maxLines="2"
+        android:textColor="#FFFFFFFF" android:text="点此打开播放器"/>
+</LinearLayout>

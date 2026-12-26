@@ -109,7 +109,8 @@ canvas.drawText(word.text, x, baseline, basePaint);
 } else {
 canvas.drawText(word.text, x, baseline, basePaint);
 float frac = (posMs - word.startMs) / (float) (wEnd - word.startMs);
-canvas.save();
+float lift = (float)Math.sin(Math.PI*frac)*textPx*0.045f;
+canvas.save(); canvas.translate(0,-lift);
 canvas.clipRect(x, baseline - textPx * 1.2f, x + ww * frac, baseline + textPx * 0.4f);
 canvas.drawText(word.text, x, baseline, sungPaint);
 canvas.restore();

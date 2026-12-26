@@ -69,6 +69,7 @@ public class FlacEngine {
     private FlacDecoder dec;
     private volatile StreamInfo info;
     private AudioTrack track;
+    int sessionId() { AudioTrack a=track; return a==null ? 0 : a.getAudioSessionId(); }
     private int outChannels = 2;
     private int depth = 16;
     private boolean floatPath = false;

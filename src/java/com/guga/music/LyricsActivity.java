@@ -17,12 +17,14 @@ import java.util.List;
 
 /** 全屏歌词页：自动滚动跟随播放，点任意一行跳到那句 */
 public class LyricsActivity extends Activity {
+    String cardText, cardTitle, cardCover;
 
     private TextView tvSong, tvSource, tvEmpty, btnFix, btnManual, btnOffset, btnFollow;
     private Track curTrack;
     private int lyricSeq = 0; // 取词请求序号：避免退出页面后迟到回调操作已销毁 View、或换一版与在途结果交错覆盖
     private int curOffsetMs = 0;
     private ListView lv;
+    private Lyrics.Result shown;
     private List<Lyrics.Line> lines = new ArrayList<>();
     private int curIdx = -2;
     private boolean follow = true;
@@ -170,6 +172,16 @@ public class LyricsActivity extends Activity {
                 lyrIdx = f;
             }
         });
+        lv.setOnItemLongClickListener((parent,view,pos,id)->{
+            Track captured=curTrack;
+            LyricVersions.actions(this,captured,shown,pos,()->{
+                if(captured==curTrack && !isDestroyed()) {
+                    curOffsetMs=Lyrics.offsetOf(this,captured.bvid);
+                    loadLyrics(captured,false);
+                }
+            });
+            return true;
+        });
         lv.setOnItemClickListener((p, v, pos, id) -> {
             PlayerService s = PlayerService.get();
             if (s == null || s.current() != curTrack || !s.isPrepared() || pos >= lines.size()) return;
@@ -212,6 +224,7 @@ public class LyricsActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if(req==LyricCard.SAVE && res==RESULT_OK && data!=null && data.getData()!=null) { LyricCard.save(this,data.getData()); return; }
         // 手动搜索页里锁定/解锁了歌词：回来立刻按新结果重载
         if (req != 7201) return;
         PlayerService s = PlayerService.get();
@@ -390,9 +403,10 @@ public class LyricsActivity extends Activity {
             if (isFinishing() || isDestroyed() || mySeq != lyricSeq
                     || s == null || s.current() != t || curTrack != t) return;
             if (r.has()) {
+                shown=r;
                 lines = r.lines;
                 tvEmpty.setVisibility(View.GONE);
-                tvSource.setText("来源：" + r.source + "（点任意一行可跳转）");
+                tvSource.setText("来源：" + r.source + " · 点按跳转，长按编辑与分享");
                 btnFix.setVisibility(View.VISIBLE);
                 curIdx = -2;
                 updateCurrentLine(s.getPosition() - (long) curOffsetMs, true);

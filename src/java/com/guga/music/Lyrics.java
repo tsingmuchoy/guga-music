@@ -147,7 +147,7 @@ final List<String> nameCands = new ArrayList<>();
 final List<String> queries = new ArrayList<>();
 }
 
-private static Hints hintsOf(Track t) {
+static Hints hintsOf(Track t) {
 Hints h = new Hints();
 String raw = t.title == null ? "" : t.title;
 Matcher bm = Pattern.compile("《([^》]+)》").matcher(raw);
@@ -155,7 +155,7 @@ if (bm.find()) {
 h.name = bm.group(1).trim();
 String before = cleanTitle(raw.substring(0, bm.start()));
 String[] seg = before.split("[-—|/]");
-h.artist = seg[seg.length - 1].trim();
+h.artist = seg.length==0 ? "" : seg[seg.length - 1].trim();
 }
 String cleaned = cleanTitle(raw);
 if (h.name.isEmpty() && !cleaned.isEmpty()) {
@@ -260,7 +260,7 @@ public interface SongInfoListener { void onSongInfoChanged(String bvid); }
 private static volatile SongInfoListener songInfoListener;
 public static void setSongInfoListener(SongInfoListener l) { songInfoListener = l; }
 /** 匹配发生在线程池，回调一律切主线程（通知/会话刷新走主线程） */
-private static void fireSongInfo(String bvid) {
+static void fireSongInfo(String bvid) {
 if (bvid == null || songInfoListener == null) return;
 new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
 SongInfoListener l = songInfoListener;
@@ -272,7 +272,7 @@ try { l.onSongInfoChanged(bvid); } catch (Exception ignored) {}
 interface EditListener { void onLyricsEdited(String bvid, Result result); }
 private static volatile EditListener editListener;
 static void setEditListener(EditListener l) { editListener = l; }
-private static void fireLyricsEdit(String bvid, Result result) {
+static void fireLyricsEdit(String bvid, Result result) {
 EditListener l = editListener;
 if (l == null || bvid == null) return;
 new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
@@ -503,6 +503,7 @@ Context app = ctx.getApplicationContext();
 android.content.SharedPreferences sp = app.getSharedPreferences("lyrics_alt", Context.MODE_PRIVATE);
 int next = sp.getInt("alt_" + track.bvid, 0) + 1;
 sp.edit().putInt("alt_" + track.bvid, next).apply();
+LyricVersions.clear(app,track.bvid);
 LyricsDb.unbind(app, track.bvid); // 用户主动换版本：解除手动锁定，回到自动匹配
 fireSongInfo(track.bvid);        // 先按新口径刷一次，随后 fetchSync 命中会再刷
 try {
@@ -517,6 +518,10 @@ new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> cb.onResult
 }
 
 private static Result fetchSync(Context ctx, Track track, BiliApi api) {
+if (track==null || track.bvid==null) return new Result(new ArrayList<>(),"");
+Result saved=LyricVersions.active(ctx,track.bvid);
+if (saved!=null && saved.has()) return saved;
+long retry = RetryPolicy.EMPTY;
 File dir = new File(ctx.getFilesDir(), "lyrics_v5");
 if (!dir.exists()) dir.mkdirs();
 File cache = new File(dir, track.bvid + ".lrc");
@@ -546,9 +551,10 @@ mc.src = bind.src; mc.ref = bind.ref; mc.name = bind.name; mc.artist = bind.arti
 Result br = acceptPack(cache, fetchBoundPack(mc), bind.label);
 if (br != null) { Diag.log(ctx, "🎤 歌词命中：手动锁定（" + srcShort(bind.src) + "）"); return maybeWords(ctx, track, maybeEnrich(ctx, track, br, cache, dir), cache, dir); }
 } catch (Exception ignored) {}
+retry = Math.min(retry,RetryPolicy.ERROR);
 // 锁定源这次没取到：落到下面自动流程兜底，绑定保留、下次播放再试
 }
-if (none.exists() && System.currentTimeMillis() - none.lastModified() < 3L * 24 * 3600 * 1000) {
+if (none.exists() && RetryPolicy.blocked(System.currentTimeMillis()-none.lastModified(), readFile(none).trim())) {
 recordAutoSong(track.bvid, null, null);
 return new Result(new ArrayList<>(), "");
 }
@@ -570,14 +576,22 @@ Result r = acceptPack(cache, pack, srcLabel(key));
 if (r != null) {
 recordAutoSong(track.bvid, (pack.song != null && !pack.song.isEmpty()) ? pack.song : hints.name, (pack.song != null && !pack.song.isEmpty()) ? pack.singer : hints.artist);
 Diag.log(ctx, "🎤 歌词命中：" + srcShort(key) + "《" + hints.name + "》"); return maybeWords(ctx, track, maybeEnrich(ctx, track, r, cache, dir), cache, dir); }
-} catch (Exception ignored) {}
+} catch (Exception failure) { retry=RetryPolicy.failure(retry,failure); }
 }
 
 // B 站字幕兜底
-Result sr = trySubtitles(ctx, track, api, cache);
+boolean[] failed = {false};
+Result sr = trySubtitles(ctx, track, api, cache, failed);
+if (failed[0]) retry = Math.min(retry,RetryPolicy.ERROR);
 if (sr != null) { recordAutoSong(track.bvid, null, null); return maybeWords(ctx, track, maybeEnrich(ctx, track, sr, cache, dir), cache, dir); }
 
-try { writeFile(none, ""); trimLyricsDir(none); } catch (Exception ignored) {}
+try {
+android.net.ConnectivityManager cm=(android.net.ConnectivityManager)ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+if (cm!=null && cm.getActiveNetwork()!=null && retry>0) {
+writeFile(none,retry==RetryPolicy.EMPTY?"empty":retry==RetryPolicy.TIMEOUT?"timeout":"error");
+trimLyricsDir(none);
+}
+} catch (Exception ignored) {}
 Diag.log(ctx, "🎤 歌词未命中：《" + hints.name + "》");
 recordAutoSong(track.bvid, null, null);
 return new Result(new ArrayList<>(), "");
@@ -844,6 +858,7 @@ new File(dir, bvid + ".none").delete();
 LyricsDb.Bind b = new LyricsDb.Bind();
 b.src = c.src; b.ref = c.ref; b.name = c.name; b.artist = c.artist; b.durMs = c.durMs; b.label = label;
 b.cover = c.cover;
+LyricVersions.clear(ctx,bvid);
 LyricsDb.bind(ctx, bvid, b);
 COVER_MEM.remove(bvid);
 ctx.getSharedPreferences("lyrics_alt", Context.MODE_PRIVATE).edit().remove("alt_" + bvid).apply();
@@ -867,6 +882,7 @@ fireSongInfo(bvid);   // 只锁封面+原歌名：也要让通知栏换歌名
 
 /** 解除手动锁定并清掉歌词缓存，回到自动匹配 */
 public static void clearManual(Context ctx, String bvid) {
+LyricVersions.clear(ctx,bvid);
 LyricsDb.unbind(ctx, bvid);
 COVER_MEM.remove(bvid);
 recordAutoSong(bvid, null, null);
@@ -886,6 +902,8 @@ public static boolean isBound(Context ctx, String bvid) { return LyricsDb.get(ct
 /** 播放/歌词页/通知栏显示用的歌名：手动匹配优先，其次自动匹配到的歌词所属歌曲，否则用视频标题 */
 public static String displayName(Context ctx, Track t) {
 if (t == null) return "";
+String edited=ListeningTools.info(ctx).getString("t_"+t.bvid,null);
+if (edited!=null) return edited;
 LyricsDb.Bind bd = LyricsDb.get(ctx, t.bvid);
 if (bd != null && bd.name != null && !bd.name.isEmpty()) return bd.name;
 String[] a = songOf(ctx, t);
@@ -896,6 +914,8 @@ return t.title == null ? "" : t.title;
 /** 显示用的歌手：手动匹配优先，其次自动匹配到的歌词所属歌手，否则视频 UP 主 */
 public static String displayArtist(Context ctx, Track t) {
 if (t == null) return "";
+String edited=ListeningTools.info(ctx).getString("a_"+t.bvid,null);
+if (edited!=null) return edited;
 LyricsDb.Bind bd = LyricsDb.get(ctx, t.bvid);
 if (bd != null && bd.artist != null && !bd.artist.isEmpty()) return bd.artist;
 String[] a = songOf(ctx, t);
@@ -922,7 +942,7 @@ File dir = new File(ctx.getFilesDir(), "lyrics_v5");
 File f = new File(dir, t.bvid + ".lrc");
 if (!f.exists()) return null;
 File none = new File(dir, t.bvid + ".none");
-if (none.exists() && System.currentTimeMillis() - none.lastModified() < 3L * 24 * 3600 * 1000) return null;
+
 String src = "", song = "", singer = "";
 try (java.io.BufferedReader br = new java.io.BufferedReader(
         new java.io.InputStreamReader(new java.io.FileInputStream(f), java.nio.charset.StandardCharsets.UTF_8))) {
@@ -942,7 +962,7 @@ if (h.name.isEmpty()) return null;
 return new String[]{h.name, h.artist};
 }
 
-private static Result trySubtitles(Context ctx, Track track, BiliApi api, File cache) {
+private static Result trySubtitles(Context ctx, Track track, BiliApi api, File cache, boolean[] failed) {
 try {
 final Object lock = new Object();
 final List<Line>[] box = new List[1];
@@ -950,16 +970,16 @@ if (track.cid == 0) {
 api.view(track.bvid, new BiliApi.Cb<Track>() {
 @Override public void onOk(Track full) {
 track.cid = full.cid;
-fetchSubtitles(api, track, box, lock);
+fetchSubtitles(api, track, box, lock, failed);
 }
 @Override public void onErr(String msg) {
-synchronized (lock) { box[0] = new ArrayList<>(); lock.notifyAll(); }
+synchronized (lock) { failed[0]=true; box[0] = new ArrayList<>(); lock.notifyAll(); }
 }
 });
 } else {
-fetchSubtitles(api, track, box, lock);
+fetchSubtitles(api, track, box, lock, failed);
 }
-synchronized (lock) { lock.wait(20000); }
+synchronized (lock) { if (box[0]==null) lock.wait(20000); if(box[0]==null) failed[0]=true; }
 if (box[0] != null && box[0].size() >= 5) {
 StringBuilder sb = new StringBuilder("#src:视频字幕\n");
 for (Line l : box[0]) {
@@ -971,7 +991,7 @@ trimLyricsDir(cache);
 Diag.log(ctx, "🎤 歌词命中：视频字幕");
 return new Result(box[0], "视频字幕");
 }
-} catch (Exception ignored) {}
+} catch (Exception ignored) { failed[0]=true; }
 return null;
 }
 
@@ -1094,7 +1114,7 @@ else if (m.roma == null) m.roma = txt;
 }
 
 /** 读缓存文件：拆出 #src 主歌词与 #trans/#roma 分段并对齐 */
-private static Result parseCache(String content) {
+static Result parseCache(String content) {
 if (content == null) return null;
 String src = "缓存";
 if (content.startsWith("#src:")) {
@@ -1602,7 +1622,7 @@ ref.append(stamp(y.startMs)).append(lt).append("\n");
 return attachYWords(r, yl, ref.toString());
 }
 
-private static String cacheText(Result r) {
+static String cacheText(Result r) {
 StringBuilder sb = new StringBuilder();
 appendHead(sb, r.source, r.song, r.singer);
 sb.append(lrcTextOf(r.lines));
@@ -1732,13 +1752,13 @@ try { stream.write(text.getBytes(StandardCharsets.UTF_8)); out.finishWrite(strea
 catch (Exception e) { out.failWrite(stream); throw e; }
 }
 
-private static void fetchSubtitles(BiliApi api, Track track, final List<Line>[] box, final Object lock) {
+private static void fetchSubtitles(BiliApi api, Track track, final List<Line>[] box, final Object lock, final boolean[] failed) {
 api.subtitles(track.bvid, track.cid, new BiliApi.Cb<List<Line>>() {
 @Override public void onOk(List<Line> lines) {
 synchronized (lock) { box[0] = lines; lock.notifyAll(); }
 }
 @Override public void onErr(String msg) {
-synchronized (lock) { box[0] = new ArrayList<>(); lock.notifyAll(); }
+synchronized (lock) { failed[0]=true; box[0] = new ArrayList<>(); lock.notifyAll(); }
 }
 });
 }

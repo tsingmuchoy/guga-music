@@ -78,6 +78,13 @@ public class TeeDataSource extends MediaDataSource {
     }
 
     public TeeDataSource(Context ctx, String url, Map<String, String> headers, File part, Done done) {
+        this(ctx,url,headers,part,done,null);
+    }
+
+    private NextTrack seed;
+
+    TeeDataSource(Context ctx, String url, Map<String,String> headers, File part, Done done, NextTrack warm) {
+        seed = warm;
         this.ctx = ctx.getApplicationContext();
         this.url = url;
         this.headers = headers;
@@ -213,6 +220,21 @@ public class TeeDataSource extends MediaDataSource {
     private void downloadLoop() {
         HttpURLConnection c = null;
         try {
+            NextTrack warm = seed;
+            seed = null;
+            if (!aborted && pendingMeta == null && warm != null && warm.prefix != null
+                    && !part.exists() && url.equals(warm.urls[0])) {
+                try (FileOutputStream out = new FileOutputStream(part)) {
+                    out.write(warm.prefix);
+                    Meta m = new Meta();
+                    m.total = warm.length;
+                    m.done = new boolean[(int)((m.total + BLOCK - 1) / BLOCK)];
+                    m.done[0] = true;
+                    m.prefix = BLOCK;
+                    pendingMeta = m;
+                    downloaded = leadPos = BLOCK;
+                } catch (Exception ignored) {}
+            }
             long from = downloaded; // meta 恢复的前缀（无 meta 时为 0）
             boolean restarted = false;
             long probedTotal;
