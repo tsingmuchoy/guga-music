@@ -46,6 +46,9 @@ public final class GlassRegressionTest extends Instrumentation {
         cursor.put("is_end",true);
         check(VideoReplies.parse(json,"").next.isEmpty(),"end of comments");
         data.put("replies",org.json.JSONObject.NULL);
+        try { VideoReplies.parse(json,""); throw new AssertionError("unconfirmed count"); }
+        catch(VideoReplies.Failure expected) {}
+        cursor.put("all_count",0);
         check(VideoReplies.parse(json,"").rows.isEmpty(),"empty thread");
         cursor.put("all_count",20);
         try { VideoReplies.parse(json,""); throw new AssertionError("false empty page"); }

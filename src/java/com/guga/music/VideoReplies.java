@@ -58,13 +58,14 @@ final class VideoReplies {
             if(r==null) continue;
             JSONObject user=r.optJSONObject("member"), body=r.optJSONObject("content");
             if(body==null) continue;
-            String message=body.optString("message","").trim();
+            String message=body.isNull("message")?"":body.optString("message","").trim();
             if(message.isEmpty() && body.optJSONArray("pictures")!=null) message="[图片]";
             if(message.isEmpty()) continue;
             String name=user==null?"匿名":user.optString("uname","匿名");
             page.rows.add(name+"   ·   "+r.optInt("like")+" 赞"+"\n"+message);
         }
-        if(page.rows.isEmpty() && (cursor==null || cursor.optLong("all_count",0)>0
+        if(page.rows.isEmpty() && (cursor==null || cursor.optLong("all_count",-1)!=0
+                || !cursor.optBoolean("is_end") || !offset.isEmpty()
                 || (replies!=null && replies.length()>0)))
             throw new Failure("B 站未返回可显示的评论，请重试或在 B 站查看");
         if(cursor!=null && !cursor.optBoolean("is_end") && !page.rows.isEmpty()) {
