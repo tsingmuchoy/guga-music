@@ -29,8 +29,8 @@ find "$OUT/test-classes" -name '*.class' > "$OUT/test-sources.txt"
 (cd "$OUT/test-dex" && jar uf "$OUT/test.apk" classes.dex)
 "$ZIPALIGN" -f 4 "$OUT/test.apk" "$OUT/test-aligned.apk"
 "$APKSIGNER" sign --ks "$OUT/debug.keystore" --ks-pass pass:android --key-pass pass:android "$OUT/test-aligned.apk"
-adb install -r app-v1.53.0-dev.apk
-adb install -r "$OUT/test-aligned.apk"
+adb install --no-incremental -r app-v1.53.0-dev.apk
+adb install --no-incremental -r "$OUT/test-aligned.apk"
 # instrumentation 失败时 am 自己的退出码可能是非 0；这里不断言，改用日志里的 PASS/FAIL
 # 判据（workflow 另有一个 step 按日志判定），保证无论成败都能收集截图与 logcat。
 if [[ "$OSTYPE" == linux* ]] && command -v timeout >/dev/null; then
@@ -48,5 +48,9 @@ else
   echo "no screenshots: glass-preview not created (test aborted before captureTheme)"
 fi
 # logcat 拉不到（设备已断）不该中断脚本：它对结论无影响，只用来辅助排障
-adb logcat -d -t 300 > "$OUT/logcat.txt" 2>/dev/null || true
+if [[ "$OSTYPE" == linux* ]] && command -v timeout >/dev/null; then
+  timeout -k 3s 12s adb logcat -d -t 300 > "$OUT/logcat.txt" 2>/dev/null || true
+else
+  adb logcat -d -t 300 > "$OUT/logcat.txt" 2>/dev/null || true
+fi
 grep -q 'PASS: visibility' "$OUT/android-test.log"
