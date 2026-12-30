@@ -196,6 +196,7 @@ public class UiDialog {
             dialog = UiDialog.show(a, root);
             return this;
         }
+        void setPositiveText(String text) { positive.setText(text); }
         void setPositiveEnabled(boolean enabled) {
             positive.setEnabled(enabled);
             positive.setAlpha(enabled ? 1f : .45f);

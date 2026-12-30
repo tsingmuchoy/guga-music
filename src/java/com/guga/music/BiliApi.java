@@ -354,24 +354,26 @@ public class BiliApi {
         }, cb);
     }
 
-    void comments(String key,int page,Cb<List<String>> cb) {
+    void comments(String key,String offset,Cb<VideoReplies> cb) {
         run(()->{
-            prepare();
-            Map<String,String> params=new HashMap<>();
-            params.put("bvid",Track.video(key));
-            long aid=getJson("https://api.bilibili.com/x/web-interface/wbi/view?"+
-                    Wbi.signQuery(params,mixin())).getJSONObject("data").getLong("aid");
-            JSONObject response=getJson("https://api.bilibili.com/x/v2/reply?type=1&sort=0&ps=20&pn="
-                    +Math.max(1,page)+"&oid="+aid);
-            if(response.optInt("code",-1)!=0) throw new Exception("评论暂不可用");
-            JSONArray rows=response.getJSONObject("data").optJSONArray("replies");
-            List<String> result=new ArrayList<>();
-            if(rows!=null) for(int j=0;j<rows.length();j++) {
-                JSONObject r=rows.getJSONObject(j);
-                result.add(r.getJSONObject("member").optString("uname","匿名")+"   ·   "+r.optInt("like")+" 赞"+
-                        "\n"+r.getJSONObject("content").optString("message"));
+            long aid=VideoReplies.aid(key);
+            if(aid==0) throw new VideoReplies.Failure("无法识别这首歌的视频编号");
+            try {
+                prepare();
+                if(mixin().isEmpty()) throw new VideoReplies.Failure("无法初始化 B 站请求，请稍后重试");
+                String query=Wbi.signQuery(VideoReplies.query(aid,offset),mixin());
+                JSONObject response=getJson("https://api.bilibili.com/x/v2/reply/wbi/main?"+query);
+                if(response.optInt("code")==-403) invalidateMixin();
+                return VideoReplies.parse(response,offset);
+            } catch(VideoReplies.Failure e) {
+                throw e;
+            } catch(java.net.SocketTimeoutException e) {
+                throw new VideoReplies.Failure("评论请求超时，请重试");
+            } catch(java.io.IOException e) {
+                throw new VideoReplies.Failure("无法连接 B 站，请检查网络后重试");
+            } catch(Exception e) {
+                throw new VideoReplies.Failure("B 站响应异常，请重试或在 B 站查看");
             }
-            return result;
         },cb);
     }
 
