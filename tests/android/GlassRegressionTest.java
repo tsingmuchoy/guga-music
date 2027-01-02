@@ -102,11 +102,27 @@ public final class GlassRegressionTest extends Instrumentation {
         check(old.equals(VivoMusicBrowserService.currentMediaId(0, a)), "CID resolution keeps metadata ID stable");
     }
 
-    @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
+    private String phase = "";
+    @Override public void onCreate(Bundle arguments) {
+        super.onCreate(arguments);
+        if (arguments != null) phase = arguments.getString("phase", "");
+        start();
+    }
 
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            // 主题截图单独成阶段、由脚本逐个起新进程跑：同一进程连截多个玻璃
+            // 主题时 API 33 模拟器会在中途整体消失（阶段打点实测死在第 2~4 个
+            // 主题，疑似软件渲染资源累积），拆开后每个主题都是干净进程。
+            if (phase.startsWith("theme:")) {
+                String theme = phase.substring(6);
+                stage("captureTheme:" + theme);
+                captureTheme(theme);
+                result.putString("stream", "PASS: theme " + theme + "\n");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             stage("testCaptureAndLifecycle"); onMainChecked(this::testCaptureAndLifecycle);
             stage("testVectorControls"); onMainChecked(this::testVectorControls);
             stage("testControlLayout"); onMainChecked(this::testControlLayout);
@@ -124,9 +140,7 @@ public final class GlassRegressionTest extends Instrumentation {
             stage("testAddedGlassSurfaces"); testAddedGlassSurfaces();
             stage("testOpticalClarity"); testOpticalClarity();
             stage("testThemePicker"); testThemePicker();
-            // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
-            //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
-            for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) { stage("captureTheme:" + theme); captureTheme(theme); }
+            // 主题截图回归不在这里连跑，见上面 phase 说明；脚本逐主题单独跑。
             result.putString("stream", "PASS: visibility, listening tools, video comments, themed menus, exception cleanup, rebind, detach, adaptive control layout, shader, import and lyric limits, romanization cache, playback lyrics, Vivo queue identity, scrolling glass, queue edge and glass coverage, optical clarity and dispersion, theme picker, theme screenshots\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {

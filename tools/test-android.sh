@@ -33,10 +33,24 @@ adb install --no-incremental -r app-v1.53.0-dev.apk
 adb install --no-incremental -r "$OUT/test-aligned.apk"
 # instrumentation 失败时 am 自己的退出码可能是非 0；这里不断言，改用日志里的 PASS/FAIL
 # 判据（workflow 另有一个 step 按日志判定），保证无论成败都能收集截图与 logcat。
-if [[ "$OSTYPE" == linux* ]] && command -v timeout >/dev/null; then
-  timeout 110s adb shell am instrument -w com.guga.music.tests/com.guga.music.GlassRegressionTest     2>&1 | tee "$OUT/android-test.log" || true
-else
-  adb shell am instrument -w com.guga.music.tests/com.guga.music.GlassRegressionTest     2>&1 | tee "$OUT/android-test.log" || true
+run_instr() {
+  # $1=超时秒数 $2=phase（可空）。日志追加，判据仍是 PASS/FAIL 行。
+  if [[ "$OSTYPE" == linux* ]] && command -v timeout >/dev/null; then
+    timeout "$1s" adb shell am instrument -w ${2:+-e phase "$2"} com.guga.music.tests/com.guga.music.GlassRegressionTest 2>&1 | tee -a "$OUT/android-test.log" || true
+  else
+    adb shell am instrument -w ${2:+-e phase "$2"} com.guga.music.tests/com.guga.music.GlassRegressionTest 2>&1 | tee -a "$OUT/android-test.log" || true
+  fi
+}
+: > "$OUT/android-test.log"
+# TEST_MODE: all=主阶段+主题（API 27）；main=只主阶段；themes=只主题。
+# API 33 拆成两个 job 各起一个模拟器：同一模拟器先跑完主阶段的玻璃用例
+# 再截主题图，会在中途整体消失（资源累积），拆开后每台只承担一半。
+TEST_MODE="${TEST_MODE:-all}"
+if [ "$TEST_MODE" != "themes" ]; then run_instr 110 ""; fi
+if [ "$TEST_MODE" != "main" ]; then
+  for theme in glass liquid material rainbow paper deck ink; do
+    run_instr 60 "theme:$theme"
+  done
 fi
 mkdir -p "$OUT/screenshots"
 # 测试在截图表单前就失败时，设备上的 glass-preview 目录根本不会建出来。
@@ -53,4 +67,8 @@ if [[ "$OSTYPE" == linux* ]] && command -v timeout >/dev/null; then
 else
   adb logcat -d -t 300 > "$OUT/logcat.txt" 2>/dev/null || true
 fi
-grep -q 'PASS: visibility' "$OUT/android-test.log"
+case "${TEST_MODE:-all}" in
+  main)   grep -q 'PASS: visibility' "$OUT/android-test.log" ;;
+  themes) [ "$(grep -c 'PASS: theme ' "$OUT/android-test.log")" -eq 7 ] ;;
+  *)      grep -q 'PASS: visibility' "$OUT/android-test.log" && [ "$(grep -c 'PASS: theme ' "$OUT/android-test.log")" -eq 7 ] ;;
+esac
