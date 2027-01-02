@@ -25,8 +25,15 @@ jobs:
         include:
           - api: 27
             target: default
+            mode: all
+          # API 33 拆两个 job：同一模拟器跑完主阶段玻璃用例再截主题图会
+          # 中途整体消失（2027-01-02 阶段打点实测），各起一台分担。
           - api: 33
             target: google_apis
+            mode: main
+          - api: 33
+            target: google_apis
+            mode: themes
     env:
       ANDROID_SDK: /usr/local/lib/android/sdk
       BT_VER: 37.0.0
@@ -34,6 +41,7 @@ jobs:
       # 索引，最新平台为 android-36；build-tools 37.0.0 已有）。targetSdk 37 只是
       # Manifest 里的声明，编译用 36；等 37 平台包发布后再把这里改成 37。
       PLAT_VER: '36'
+      TEST_MODE: ${{ matrix.mode }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -91,7 +99,7 @@ jobs:
             sed -n '/FAIL:/,$p' "$LOG" | head -40
             exit 1
           fi
-          if ! grep -q 'PASS: visibility' "$LOG" || [ "$(grep -c 'PASS: theme ' "$LOG")" -ne 7 ]; then
+          if { [ "$TEST_MODE" != "themes" ] && ! grep -q 'PASS: visibility' "$LOG"; } || { [ "$TEST_MODE" != "main" ] && [ "$(grep -c 'PASS: theme ' "$LOG")" -ne 7 ]; }; then
             echo "::error::instrumentation incomplete (main or theme phases missing)"
             tail -40 "$LOG"
             exit 1
@@ -100,7 +108,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-${{ matrix.api }}-checks
+          name: android-${{ matrix.api }}-${{ matrix.mode }}-checks
           path: |
             build-manual/screenshots/
             build-manual/android-test.log

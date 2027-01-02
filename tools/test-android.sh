@@ -42,11 +42,16 @@ run_instr() {
   fi
 }
 : > "$OUT/android-test.log"
-run_instr 110 ""
-# 主题截图逐个新进程跑（同进程连截多个玻璃主题会让 API 33 模拟器中途消失）
-for theme in glass liquid material rainbow paper deck ink; do
-  run_instr 60 "theme:$theme"
-done
+# TEST_MODE: all=主阶段+主题（API 27）；main=只主阶段；themes=只主题。
+# API 33 拆成两个 job 各起一个模拟器：同一模拟器先跑完主阶段的玻璃用例
+# 再截主题图，会在中途整体消失（资源累积），拆开后每台只承担一半。
+TEST_MODE="${TEST_MODE:-all}"
+if [ "$TEST_MODE" != "themes" ]; then run_instr 110 ""; fi
+if [ "$TEST_MODE" != "main" ]; then
+  for theme in glass liquid material rainbow paper deck ink; do
+    run_instr 60 "theme:$theme"
+  done
+fi
 mkdir -p "$OUT/screenshots"
 # 测试在截图表单前就失败时，设备上的 glass-preview 目录根本不会建出来。
 # 先探测再拉，否则 adb 会打 "failed to stat remote object ... No such file or directory"，
@@ -62,4 +67,8 @@ if [[ "$OSTYPE" == linux* ]] && command -v timeout >/dev/null; then
 else
   adb logcat -d -t 300 > "$OUT/logcat.txt" 2>/dev/null || true
 fi
-grep -q 'PASS: visibility' "$OUT/android-test.log" && [ "$(grep -c 'PASS: theme ' "$OUT/android-test.log")" -eq 7 ]
+case "${TEST_MODE:-all}" in
+  main)   grep -q 'PASS: visibility' "$OUT/android-test.log" ;;
+  themes) [ "$(grep -c 'PASS: theme ' "$OUT/android-test.log")" -eq 7 ] ;;
+  *)      grep -q 'PASS: visibility' "$OUT/android-test.log" && [ "$(grep -c 'PASS: theme ' "$OUT/android-test.log")" -eq 7 ] ;;
+esac
