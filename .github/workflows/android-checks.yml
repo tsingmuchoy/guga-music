@@ -63,8 +63,12 @@ jobs:
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
-          ram-size: 4096M
-          emulator-options: -no-window -gpu swiftshader -feature -Vulkan -no-snapshot -noaudio -no-boot-anim
+          # 不要覆盖 emulator-options / ram-size：2026-12-30 本 PR 曾加
+          # `-gpu swiftshader -feature -Vulkan` + 4G 内存想治模拟器挂起，
+          # 结果 API 33 两次都在玻璃渲染中途模拟器进程消失（ColorBuffer
+          # 报错、adb emu kill 连不上、无 PASS/FAIL），比默认配置更差。
+          # 回到 action 默认图形配置（此前多次全绿）；挂起由上面的
+          # timeout-minutes 兜底，不再烧满 job 的 30 分钟。
           target: ${{ matrix.target }}
           disable-animations: true
           script: |
