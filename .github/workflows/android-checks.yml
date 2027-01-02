@@ -72,7 +72,7 @@ jobs:
           target: ${{ matrix.target }}
           disable-animations: true
           script: |
-            adb logcat -v brief -s AndroidRuntime:E ActivityManager:W TestRunner:I > build-manual/instrumentation-device.log 2>&1 &
+            adb logcat -v brief -s AndroidRuntime:E ActivityManager:W TestRunner:I GlassTest:I > build-manual/instrumentation-device.log 2>&1 &
             bash tools/test-android.sh
 
       - name: Assert instrumentation result

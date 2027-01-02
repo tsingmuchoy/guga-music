@@ -26,6 +26,9 @@ public final class GlassRegressionTest extends Instrumentation {
         if (!condition) throw new AssertionError(message);
     }
 
+    // 阶段打点：模拟器在某阶段整体消失时（无 PASS/FAIL），靠 logcat 定位死在哪一步
+    private void stage(String name) { android.util.Log.i("GlassTest", "stage: " + name); }
+
     private void testVideoReplies() throws Exception {
         check(VideoReplies.aid("BV17x411w7KC__p999")==170001L,"part ID");
         check(VideoReplies.aid("BV1GJ411x7h7")==80433022L,"video ID");
@@ -104,26 +107,26 @@ public final class GlassRegressionTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
-            onMainChecked(this::testCaptureAndLifecycle);
-            onMainChecked(this::testVectorControls);
-            onMainChecked(this::testControlLayout);
-            captureLyricControls();
-            onMainChecked(this::testSurfacesAndLegacyIds);
-            testImportAndLyricsSafety();
-            testSupplementKeepsManualLyric();
-            testPlaybackLyrics();
-            onMainChecked(this::testVivoLyricsExtras);
-            testVivoQueueIdentity();
-            testListeningTools();
-            testVideoReplies();
-            testPlaybackGlass();
-            if (Build.VERSION.SDK_INT >= 33) testScrollingGlass();
-            testAddedGlassSurfaces();
-            testOpticalClarity();
-            testThemePicker();
+            stage("testCaptureAndLifecycle"); onMainChecked(this::testCaptureAndLifecycle);
+            stage("testVectorControls"); onMainChecked(this::testVectorControls);
+            stage("testControlLayout"); onMainChecked(this::testControlLayout);
+            stage("captureLyricControls"); captureLyricControls();
+            stage("testSurfacesAndLegacyIds"); onMainChecked(this::testSurfacesAndLegacyIds);
+            stage("testImportAndLyricsSafety"); testImportAndLyricsSafety();
+            stage("testSupplementKeepsManualLyric"); testSupplementKeepsManualLyric();
+            stage("testPlaybackLyrics"); testPlaybackLyrics();
+            stage("testVivoLyricsExtras"); onMainChecked(this::testVivoLyricsExtras);
+            stage("testVivoQueueIdentity"); testVivoQueueIdentity();
+            stage("testListeningTools"); testListeningTools();
+            stage("testVideoReplies"); testVideoReplies();
+            stage("testPlaybackGlass"); testPlaybackGlass();
+            stage("testScrollingGlass"); if (Build.VERSION.SDK_INT >= 33) testScrollingGlass();
+            stage("testAddedGlassSurfaces"); testAddedGlassSurfaces();
+            stage("testOpticalClarity"); testOpticalClarity();
+            stage("testThemePicker"); testThemePicker();
             // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
             //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
-            for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
+            for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) { stage("captureTheme:" + theme); captureTheme(theme); }
             result.putString("stream", "PASS: visibility, listening tools, video comments, themed menus, exception cleanup, rebind, detach, adaptive control layout, shader, import and lyric limits, romanization cache, playback lyrics, Vivo queue identity, scrolling glass, queue edge and glass coverage, optical clarity and dispersion, theme picker, theme screenshots\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
