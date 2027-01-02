@@ -53,6 +53,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - id: android-test
+        timeout-minutes: 8
         uses: reactivecircus/android-emulator-runner@v2
         # 不让这一步直接判 job 失败：模拟器关停阶段的 `adb emu kill` 在 emulator 已退出时
         # 会返回 "could not connect to TCP port 5554: Connection refused"（exit 1），
@@ -62,9 +63,19 @@ jobs:
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
+          # 不要覆盖 emulator-options：2026-12-30 本 PR 曾加
+          # `-gpu swiftshader -feature -Vulkan` 想治模拟器挂起，结果 API 33
+          # 在玻璃渲染中途模拟器进程消失（ColorBuffer 报错、无 PASS/FAIL）。
+          # 阶段打点定位到 captureTheme:liquid（第二个玻璃主题截图）时
+          # 模拟器整体消失，默认图形配置同样复现，疑似软件渲染内存不足；
+          # 给足内存试。挂起由上面的 timeout-minutes 兜底。
+          ram-size: 6144M
+          heap-size: 1024M
           target: ${{ matrix.target }}
           disable-animations: true
-          script: bash tools/test-android.sh
+          script: |
+            adb logcat -v brief -s AndroidRuntime:E ActivityManager:W TestRunner:I GlassTest:I > build-manual/instrumentation-device.log 2>&1 &
+            bash tools/test-android.sh
 
       - name: Assert instrumentation result
         # 以工具日志为唯一判据：GlassRegressionTest 只在全部用例通过后才写 PASS 行。
@@ -94,3 +105,4 @@ jobs:
             build-manual/screenshots/
             build-manual/android-test.log
             build-manual/logcat.txt
+            build-manual/instrumentation-device.log

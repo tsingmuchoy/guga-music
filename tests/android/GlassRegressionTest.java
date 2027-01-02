@@ -26,6 +26,41 @@ public final class GlassRegressionTest extends Instrumentation {
         if (!condition) throw new AssertionError(message);
     }
 
+    // 阶段打点：模拟器在某阶段整体消失时（无 PASS/FAIL），靠 logcat 定位死在哪一步
+    private void stage(String name) { android.util.Log.i("GlassTest", "stage: " + name); }
+
+    private void testVideoReplies() throws Exception {
+        check(VideoReplies.aid("BV17x411w7KC__p999")==170001L,"part ID");
+        check(VideoReplies.aid("BV1GJ411x7h7")==80433022L,"video ID");
+        check(VideoReplies.aid("BV1invalid")==0L,"bad BV");
+        java.util.Map<String,String> query=VideoReplies.query(170001L,"CAEiAggC");
+        check("CAEiAggC".equals(new org.json.JSONObject(query.get("pagination_str")).getString("offset"))
+                && !query.containsKey("seek_rpid"),"cursor request");
+        org.json.JSONObject cursor=new org.json.JSONObject().put("is_end",false)
+                .put("pagination_reply",new org.json.JSONObject().put("next_offset","CAEiAggC"));
+        org.json.JSONArray rows=new org.json.JSONArray().put(new org.json.JSONObject())
+                .put(new org.json.JSONObject().put("content",new org.json.JSONObject().put("message","测试")));
+        org.json.JSONObject data=new org.json.JSONObject().put("cursor",cursor).put("replies",rows);
+        org.json.JSONObject json=new org.json.JSONObject().put("code",0).put("data",data);
+        VideoReplies result=VideoReplies.parse(json,"");
+        check(result.rows.size()==1 && result.rows.get(0).contains("测试")
+                && "CAEiAggC".equals(result.next),"partial page");
+        check(VideoReplies.parse(json,"CAEiAggC").next.isEmpty(),"repeated cursor");
+        cursor.put("is_end",true);
+        check(VideoReplies.parse(json,"").next.isEmpty(),"end of comments");
+        data.put("replies",org.json.JSONObject.NULL);
+        try { VideoReplies.parse(json,""); throw new AssertionError("unconfirmed count"); }
+        catch(VideoReplies.Failure expected) {}
+        cursor.put("all_count",0);
+        check(VideoReplies.parse(json,"").rows.isEmpty(),"empty thread");
+        cursor.put("all_count",20);
+        try { VideoReplies.parse(json,""); throw new AssertionError("false empty page"); }
+        catch(VideoReplies.Failure expected) {}
+        json.put("code",-101);
+        try { VideoReplies.parse(json,""); throw new AssertionError("login error"); }
+        catch(VideoReplies.Failure expected) { check(expected.getMessage().contains("-101"),"error code"); }
+    }
+
     private void testListeningTools() throws Exception {
         QueueManager order=new QueueManager(new java.util.Random(99));
         int at=0;
@@ -72,26 +107,27 @@ public final class GlassRegressionTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
-            onMainChecked(this::testCaptureAndLifecycle);
-            onMainChecked(this::testVectorControls);
-            onMainChecked(this::testControlLayout);
-            captureLyricControls();
-            onMainChecked(this::testSurfacesAndLegacyIds);
-            testImportAndLyricsSafety();
-            testSupplementKeepsManualLyric();
-            testPlaybackLyrics();
-            onMainChecked(this::testVivoLyricsExtras);
-            testVivoQueueIdentity();
-            testListeningTools();
-            testPlaybackGlass();
-            if (Build.VERSION.SDK_INT >= 33) testScrollingGlass();
-            testAddedGlassSurfaces();
-            testOpticalClarity();
-            testThemePicker();
+            stage("testCaptureAndLifecycle"); onMainChecked(this::testCaptureAndLifecycle);
+            stage("testVectorControls"); onMainChecked(this::testVectorControls);
+            stage("testControlLayout"); onMainChecked(this::testControlLayout);
+            stage("captureLyricControls"); captureLyricControls();
+            stage("testSurfacesAndLegacyIds"); onMainChecked(this::testSurfacesAndLegacyIds);
+            stage("testImportAndLyricsSafety"); testImportAndLyricsSafety();
+            stage("testSupplementKeepsManualLyric"); testSupplementKeepsManualLyric();
+            stage("testPlaybackLyrics"); testPlaybackLyrics();
+            stage("testVivoLyricsExtras"); onMainChecked(this::testVivoLyricsExtras);
+            stage("testVivoQueueIdentity"); testVivoQueueIdentity();
+            stage("testListeningTools"); testListeningTools();
+            stage("testVideoReplies"); testVideoReplies();
+            stage("testPlaybackGlass"); testPlaybackGlass();
+            stage("testScrollingGlass"); if (Build.VERSION.SDK_INT >= 33) testScrollingGlass();
+            stage("testAddedGlassSurfaces"); testAddedGlassSurfaces();
+            stage("testOpticalClarity"); testOpticalClarity();
+            stage("testThemePicker"); testThemePicker();
             // 覆盖所有「玻璃材质」主题的截图回归：glass 与 liquid 共用同一套透镜引擎
             //（LiquidGlassLens），但参数与配色不同，两个都要跑；其余主题顺带验证不吃透镜。
-            for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) captureTheme(theme);
-            result.putString("stream", "PASS: visibility, listening tools, themed menus, exception cleanup, rebind, detach, adaptive control layout, shader, import and lyric limits, romanization cache, playback lyrics, Vivo queue identity, scrolling glass, queue edge and glass coverage, optical clarity and dispersion, theme picker, theme screenshots\n");
+            for (String theme : new String[]{"glass", "liquid", "material", "rainbow", "paper", "deck", "ink"}) { stage("captureTheme:" + theme); captureTheme(theme); }
+            result.putString("stream", "PASS: visibility, listening tools, video comments, themed menus, exception cleanup, rebind, detach, adaptive control layout, shader, import and lyric limits, romanization cache, playback lyrics, Vivo queue identity, scrolling glass, queue edge and glass coverage, optical clarity and dispersion, theme picker, theme screenshots\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", "FAIL: " + android.util.Log.getStackTraceString(error));

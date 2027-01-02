@@ -42,7 +42,7 @@ final class ListeningTools {
                     });
                 }
             });
-            if(i==4) SongComments.open(a,t,1);
+            if(i==4) SongComments.open(a,t);
         });
     }
 
@@ -111,7 +111,7 @@ final class ListeningTools {
         UiDialog.menu(a,album.isEmpty()?"播放工具":album,menuLabels(s.timerLabel()),i -> {
             switch(i) {
                 case 0: song(a,t); break;
-                case 1: SongComments.open(a,t,1); break;
+                case 1: SongComments.open(a,t); break;
                 case 2: UiDialog.menu(a,"定时关闭",new String[]{"关闭定时","本曲结束","15 分钟","30 分钟","60 分钟","90 分钟"},k->{
                     s.sleep(new int[]{0,-1,15,30,60,90}[k]);
                     toast(a,k==0?"已取消定时":s.timerLabel());
